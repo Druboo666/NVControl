@@ -138,6 +138,50 @@ drawCenteredText(
     weight: nil,
     color: CGColor(red: 0.64, green: 0.68, blue: 0.74, alpha: 1.0)
 )
+
+func drawTextCenteredAt(_ text: String, centerX: CGFloat, y: CGFloat, size: CGFloat, weight: CTFontSymbolicTraits?, color: CGColor) {
+    var font = CTFontCreateWithName("HelveticaNeue" as CFString, size, nil)
+    if let traits = weight,
+       let styled = CTFontCreateCopyWithSymbolicTraits(font, size, nil, traits, traits) {
+        font = styled
+    }
+    let attrs: [CFString: Any] = [
+        kCTFontAttributeName: font,
+        kCTForegroundColorAttributeName: color
+    ]
+    let attrStr = CFAttributedStringCreate(nil, text as CFString, attrs as CFDictionary)!
+    let line = CTLineCreateWithAttributedString(attrStr)
+    let bounds = CTLineGetBoundsWithOptions(line, [])
+    ctx.saveGState()
+    ctx.textMatrix = .identity
+    ctx.textPosition = CGPoint(x: centerX - bounds.width * 0.5, y: y)
+    CTLineDraw(line, ctx)
+    ctx.restoreGState()
+}
+
+// Finder does not expose a per-window icon-label color. Paint a white label on
+// a dark pill and reduce Finder's own label size so its black fallback blends in.
+func drawFinderLabel(_ text: String, centerX: CGFloat) {
+    let rect = CGRect(x: centerX - 126, y: 205, width: 252, height: 96)
+    let path = CGPath(roundedRect: rect, cornerWidth: 24, cornerHeight: 24, transform: nil)
+    ctx.saveGState()
+    ctx.addPath(path)
+    ctx.setFillColor(CGColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0))
+    ctx.fillPath()
+    ctx.restoreGState()
+    drawTextCenteredAt(
+        text,
+        centerX: centerX,
+        y: 270,
+        size: 24,
+        weight: .boldTrait,
+        color: CGColor(red: 0.98, green: 0.99, blue: 1.0, alpha: 1.0)
+    )
+}
+
+drawFinderLabel("NVControl", centerX: 320)
+drawFinderLabel("Applications", centerX: 880)
+
 drawCenteredText(
     "v\(version)  ·  NVIDIA Control Panel for macOS (GTX 16 / RTX 20–50)",
     y: 78,
@@ -148,7 +192,11 @@ drawCenteredText(
 
 let cgImg = ctx.makeImage()!
 let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: outPath) as CFURL, UTType.png.identifier as CFString, 1, nil)!
-CGImageDestinationAddImage(dest, cgImg, nil)
+let imageProperties: [CFString: Any] = [
+    kCGImagePropertyDPIWidth: 144.0,
+    kCGImagePropertyDPIHeight: 144.0
+]
+CGImageDestinationAddImage(dest, cgImg, imageProperties as CFDictionary)
 guard CGImageDestinationFinalize(dest) else { exit(1) }
 SWIFT
 
@@ -192,8 +240,9 @@ tell application "Finder"
         set viewOptions to the icon view options of container window
         set arrangement of viewOptions to not arranged
         set icon size of viewOptions to 104
-        set text size of viewOptions to 13
-        set background picture of viewOptions to file ".background:background.png"
+        set text size of viewOptions to 10
+        set backgroundFile to POSIX file "$MOUNT_DIR/.background/background.png"
+        set background picture of viewOptions to backgroundFile
         set position of item "NVControl.app" of container window to {160, 184}
         set position of item "Applications" of container window to {440, 184}
         close
