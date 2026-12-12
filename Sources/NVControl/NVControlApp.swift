@@ -885,6 +885,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 @main
 enum NVControlEntry {
     static func main() {
+        if #available(macOS 27, *), CommandLine.arguments.contains("--ui-window") {
+            // AppKit 27 can restore the destination display's previous frame mid-drag.
+            // Register before AppKit caches the setting, only in the window process.
+            UserDefaults.standard.register(defaults: ["NSScreenLayoutAdjustOnWindowMove": false])
+        }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
