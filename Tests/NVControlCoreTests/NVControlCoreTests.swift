@@ -465,11 +465,25 @@ final class NVControlCoreTests: XCTestCase {
         gpu.totalVramMB = 8192
         XCTAssertEqual(gpu.vramMB, 8192)
         XCTAssertEqual(gpu.recommendedVramMB, 5816)
+    }
 
-        // BAR1 larger than the working set but smaller than VRAM is still Small-BAR.
-        gpu.bar1SizeMB = 6144
-        XCTAssertTrue(gpu.isSmallBar)
+    func testSmallBarUsesApertureClassInsteadOfTotalVram() {
+        var gpu = GpuHardwareInfo()
+        gpu.totalVramMB = 10240
+
+        // The RTX 3080 10 GB exposes an 8 GB large BAR1. It is not a
+        // traditional 256 MB Small-BAR card.
         gpu.bar1SizeMB = 8192
+        XCTAssertEqual(gpu.vramMB, 10240)
+        XCTAssertFalse(gpu.isSmallBar)
+
+        gpu.bar1SizeMB = 256
+        XCTAssertTrue(gpu.isSmallBar)
+
+        gpu.bar1SizeMB = 512
+        XCTAssertFalse(gpu.isSmallBar)
+
+        gpu.bar1SizeMB = nil
         XCTAssertFalse(gpu.isSmallBar)
     }
 
