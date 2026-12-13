@@ -396,7 +396,8 @@ struct DashboardView: View {
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(NVTheme.textPrimary)
 
-                    let vramCap = max(viewModel.kernel.vramBudgetMiB, Double(viewModel.gpuInfo.totalVramMB))
+                    // The counter covers only NVRMFB's BAR1 mappings, so its limit is the budget, not the card's VRAM.
+                    let vramCap = viewModel.kernel.vramBudgetMiB
                     CapacityMeterBar(
                         title: l.t("VRAM đã ánh xạ (NVRMFB)", "Mapped VRAM (NVRMFB)"),
                         valueLabel: !viewModel.kernel.hasVRAMReading ? "—" : vramCap > 0
@@ -406,6 +407,8 @@ struct DashboardView: View {
                         peakFraction: nil,
                         tint: Color.white.opacity(0.65)
                     )
+                    .help(l.t("VRAM mà trình điều khiển màn hình đã ánh xạ qua BAR1 cho cửa sổ và màn hình nền, so với giới hạn của trình điều khiển. Không phải tổng VRAM đang dùng của card.",
+                              "VRAM the display driver has mapped through BAR1 for windows and the desktop, against the driver's limit. Not the card's total VRAM use."))
 
                     let wiredCap = viewModel.kernel.capWiredMiB
                     CapacityMeterBar(

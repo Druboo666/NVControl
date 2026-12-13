@@ -134,6 +134,8 @@ public enum BanglaStrings {
         "Power": "পাওয়ার",
         "Memory & Kernel Health": "মেমরি ও কার্নেলের অবস্থা",
         "Mapped VRAM (NVRMFB)": "ম্যাপ করা VRAM (NVRMFB)",
+        "Mapped VRAM": "ম্যাপ করা VRAM",
+        "VRAM the display driver has mapped through BAR1 for windows and the desktop, against the driver's limit. Not the card's total VRAM use.": "উইন্ডো ও ডেস্কটপের জন্য ডিসপ্লে ড্রাইভার BAR1 দিয়ে যতটা VRAM ম্যাপ করেছে, ড্রাইভারের সীমার তুলনায়। এটি কার্ডের মোট VRAM ব্যবহার নয়।",
         "NVRM Wired RAM (white = peak)": "NVRM Wired RAM (সাদা = সর্বোচ্চ)",
         "Avg Flip": "গড় Flip",
         "Timeouts": "টাইমআউট",
