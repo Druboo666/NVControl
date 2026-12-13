@@ -42,6 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var agentMenuBarMode: MenuBarDisplayMode = .tempAndUtil
     private var agentPollMode: TelemetryPollMode = .balanced
     private var agentSmi = SmiSnapshot()
+    private var agentLastRequest = 0
+    private var agentLastAppliedRequest = 0
     private var agentKernel = KernelTelemetry()
     private var lastAgentStatusTitle: String?
     private var uiWindowProcess: Process?
@@ -445,11 +447,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         statusMenu = menu
     }
 
+    /// Menu opens and the background loop can poll at the same time, so a slow request may finish
+    /// after a newer one: drop its reading.
+    private func applyAgentReading(_ snap: SmiSnapshot, request: Int) {
+        guard request > agentLastAppliedRequest else { return }
+        agentLastAppliedRequest = request
+        agentSmi = snap
+    }
+
+    private func nextAgentRequest() -> Int {
+        agentLastRequest += 1
+        return agentLastRequest
+    }
+
     private func agentReadFastTelemetry() {
         agentKernel = SystemAccess.readKernelTelemetry()
         // Without the polling loop, agentSmi dates from the last time the menu was open.
         if !agentPollsInBackground {
-            agentSmi = SystemAccess.readIOKitGpuTelemetry()
+            applyAgentReading(SystemAccess.readIOKitGpuTelemetry(), request: nextAgentRequest())
         }
     }
 
@@ -503,6 +518,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             while !Task.isCancelled {
                 guard let self else { return }
                 let smiPath = self.agentSmiPath
+                let request = self.nextAgentRequest()
                 let (k, snap) = await Task.detached(priority: .utility) {
                     (SystemAccess.readKernelTelemetry(), await SystemAccess.pollSmi(smiPath: smiPath, gpuIndex: 0))
                 }.value
@@ -512,7 +528,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     self.agentKernel = k
                 }
                 // Replace, never merge: a merge keeps the old value for every field that has one.
-                self.agentSmi = snap
+                self.applyAgentReading(snap, request: request)
                 self.updateAgentStatusTitle()
 
                 let interval = max(self.agentPollMode.activeSysctlSeconds * 2.5, 5.0)
@@ -555,10 +571,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         mItem.isEnabled = false
         menu.addItem(mItem)
         // IOKit fills the menu at once; nvmtl-smi adds power and the calibrated temperature.
+        let request = nextAgentRequest()
         Task { [weak self, weak mItem, agentSmiPath] in
             let snap = await SystemAccess.pollSmi(smiPath: agentSmiPath, gpuIndex: 0)
             guard let self, snap.available else { return }
-            self.agentSmi = snap
+            self.applyAgentReading(snap, request: request)
             self.updateAgentStatusTitle()
             mItem?.title = self.agentMetricsLine(l10n)
         }
