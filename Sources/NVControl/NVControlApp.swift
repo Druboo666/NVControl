@@ -447,10 +447,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func agentReadFastTelemetry() {
         agentKernel = SystemAccess.readKernelTelemetry()
-        let iokit = SystemAccess.readIOKitGpuTelemetry()
-        if iokit.available {
-            agentSmi = agentSmi.available ? agentSmi.merged(withFallback: iokit) : iokit
+        // Without the polling loop, agentSmi dates from the last time the menu was open.
+        if !agentPollsInBackground {
+            agentSmi = SystemAccess.readIOKitGpuTelemetry()
         }
+    }
+
+    private var agentPollsInBackground: Bool {
+        agentMenuBarMode != .iconOnly && agentPollMode != .onDemand
     }
 
     private func agentStatusTitleText() -> String {
@@ -493,45 +497,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         agentPollTask = nil
         updateAgentStatusTitle()
 
-        guard agentMenuBarMode != .iconOnly, agentPollMode != .onDemand else {
-            return
-        }
+        guard agentPollsInBackground else { return }
 
         agentPollTask = Task { [weak self] in
-            var tick = 0
             while !Task.isCancelled {
                 guard let self else { return }
-                let needPower = (self.agentMenuBarMode == .tempAndPower)
-                let pollRusdNow = needPower && (tick % 2 == 0)
                 let smiPath = self.agentSmiPath
-                let (k, snap) = await Task.detached(priority: .utility) { [pollRusdNow, smiPath] () -> (KernelTelemetry, SmiSnapshot) in
-                    let kt = SystemAccess.readKernelTelemetry()
-                    if pollRusdNow, let smiPath {
-                        let full = await SystemAccess.pollSmi(smiPath: smiPath, gpuIndex: 0)
-                        return (kt, full)
-                    }
-                    return (kt, SystemAccess.readIOKitGpuTelemetry())
+                let (k, snap) = await Task.detached(priority: .utility) {
+                    (SystemAccess.readKernelTelemetry(), await SystemAccess.pollSmi(smiPath: smiPath, gpuIndex: 0))
                 }.value
+                guard !Task.isCancelled else { return }
 
                 if self.agentKernel != k {
                     self.agentKernel = k
                 }
-                if snap.available {
-                    if snap.source == .rusd {
-                        self.agentSmi = snap
-                    } else if self.agentSmi.source == .rusd {
-                        self.agentSmi = self.agentSmi.merged(withFallback: snap)
-                    } else {
-                        self.agentSmi = snap
-                    }
-                }
+                // Replace, never merge: a merge keeps the old value for every field that has one.
+                self.agentSmi = snap
                 self.updateAgentStatusTitle()
-                tick &+= 1
 
                 let interval = max(self.agentPollMode.activeSysctlSeconds * 2.5, 5.0)
                 try? await Task.sleep(for: .seconds(interval))
             }
         }
+    }
+
+    private func agentMetricsLine(_ l10n: L10n) -> String {
+        var metrics: [String] = []
+        if let t = agentSmi.temperatureC {
+            metrics.append(String(format: "%.0f°C", t))
+        }
+        if let w = agentSmi.powerW {
+            metrics.append(String(format: "%.1fW", w))
+        }
+        if let u = agentSmi.gpuUtilPct {
+            metrics.append("GPU \(u)%")
+        }
+        return metrics.isEmpty
+            ? l10n.t("Telemetry đang chờ tín hiệu GPU", "Waiting for GPU telemetry")
+            : metrics.joined(separator: "  ·  ")
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -548,22 +551,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         titleItem.isEnabled = false
         menu.addItem(titleItem)
 
-        var metrics: [String] = []
-        if let t = agentSmi.temperatureC {
-            metrics.append(String(format: "%.0f°C", t))
-        }
-        if let w = agentSmi.powerW {
-            metrics.append(String(format: "%.1fW", w))
-        }
-        if let u = agentSmi.gpuUtilPct {
-            metrics.append("GPU \(u)%")
-        }
-        let metricsLine = metrics.isEmpty
-            ? l10n.t("Telemetry đang chờ tín hiệu GPU", "Waiting for GPU telemetry")
-            : metrics.joined(separator: "  ·  ")
-        let mItem = NSMenuItem(title: metricsLine, action: nil, keyEquivalent: "")
+        let mItem = NSMenuItem(title: agentMetricsLine(l10n), action: nil, keyEquivalent: "")
         mItem.isEnabled = false
         menu.addItem(mItem)
+        // IOKit fills the menu at once; nvmtl-smi adds power and the calibrated temperature.
+        Task { [weak self, weak mItem, agentSmiPath] in
+            let snap = await SystemAccess.pollSmi(smiPath: agentSmiPath, gpuIndex: 0)
+            guard let self, snap.available else { return }
+            self.agentSmi = snap
+            self.updateAgentStatusTitle()
+            mItem?.title = self.agentMetricsLine(l10n)
+        }
 
         let vramStr = !agentKernel.hasVRAMReading ? "— VRAM" : agentKernel.vramBudgetBytes > 0
             ? String(format: "%.0f / %.0f MiB VRAM", agentKernel.vramMappedMiB, agentKernel.vramBudgetMiB)

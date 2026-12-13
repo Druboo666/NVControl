@@ -569,6 +569,12 @@ final class NVControlCoreTests: XCTestCase {
         XCTAssertEqual(merged.temperatureC, 52.0)
         XCTAssertEqual(merged.gpuUtilPct, 37)
 
+        // The calibrated temperature wins over NVAccel's raw one, unless it is out of range
+        XCTAssertEqual(TelemetryParsers.parseIOKitPerformanceStatistics(
+            ["Temperature(C)": 45, "GPU Temperature(C)": 55]).temperatureC, 55)
+        XCTAssertEqual(TelemetryParsers.parseIOKitPerformanceStatistics(
+            ["Temperature(C)": 45, "GPU Temperature(C)": 0]).temperatureC, 45)
+
         // Out-of-range temperature (0 or 999) is ignored
         let bad = TelemetryParsers.parseIOKitPerformanceStatistics(["Temperature(C)": NSNumber(value: 0)])
         XCTAssertFalse(bad.available)

@@ -496,7 +496,10 @@ public enum TelemetryParsers {
             return nil
         }
 
-        if let t = doubleVal("Temperature(C)"), t >= 1.0 && t <= 130.0 {
+        // NVAccel publishes "Temperature(C)" from the raw TSENS register, about 10 °C low on some cards.
+        // "GPU Temperature(C)" is the calibrated reading, present when a sensor kext adds it.
+        let temperatures = ["GPU Temperature(C)", "Temperature(C)"].compactMap(doubleVal)
+        if let t = temperatures.first(where: { $0 >= 1.0 && $0 <= 130.0 }) {
             snap.temperatureC = t
             snap.available = true
         }
