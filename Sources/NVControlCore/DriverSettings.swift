@@ -1,0 +1,146 @@
+import Foundation
+
+/// Keep the configuration on disk separate from the editable overrides. A missing
+/// source is different from a readable file with no overrides.
+public struct DriverSettings: Sendable {
+    private static let metal = "/Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS/NVMTLDriver"
+    private static let nvk = "/Library/GPUBundles/nvmtl/libvulkan_nouveau.dylib"
+    private static let kexts = ["NVRM", "NVAccel", "NVRMFB"].map { "/Library/Extensions/\($0).kext/Contents/MacOS/\($0)" }
+    private static let zink = "/Library/GPUBundles/nvmtl/zink/libnvk_zink.dylib"
+
+    public let version: String?
+    public let metalInstalled: Bool
+    private let root: String
+    private let fileDates: [Date?]
+
+    private static func modificationDates(root: String) -> [Date?] {
+        let paths = [DriverCatalog.confPath, metal, nvk, zink, SystemAccess.zinkCglBridgePath,
+                     SystemAccess.versionPath, SystemAccess.dlssRootPath + "/snippets",
+                     SystemAccess.dlssRootPath + "/ngx", NullMothGameModeStatus.daemonPlistPath,
+                     NullMothGameModeStatus.indicatorPlistPath] + kexts
+        return paths.map { path in
+            let attrs = try? FileManager.default.attributesOfItem(atPath: root + path)
+            return attrs?[.modificationDate] as? Date
+        }
+    }
+
+    public func installationChanged() -> Bool {
+        fileDates != Self.modificationDates(root: root)
+    }
+
+    public let conf: String?
+    public let bootArgs: String?
+    public let overrides: [String: String]
+    public let configured: [String: String]
+    public let inherited: [String: String]
+    public let supportedIDs: Set<String>
+    public let zinkKeys: Set<String>
+
+    init(conf: String?, bootArgs: String?, keys: Set<String>, gpu: GpuHardwareInfo,
+         version: String? = nil, metalInstalled: Bool = false, fileDates: [Date?] = [], root: String = "") {
+        self.root = root
+        self.version = version
+        self.metalInstalled = metalInstalled
+        self.fileDates = fileDates
+        self.conf = conf
+        self.bootArgs = bootArgs
+        let text = conf ?? ""
+        overrides = ConfigEngine.readAllValues(confText: text, bootArgs: bootArgs ?? "")
+        var fileValues = overrides
+        var defaults: [String: String] = [:]
+        var supported: Set<String> = []
+        for d in DriverCatalog.all {
+            if d.storage == .confUserBlock {
+                fileValues[d.id] = ConfigEngine.confGetAny(from: text, key: d.key)
+                if overrides[d.id] == nil {
+                    defaults[d.id] = fileValues[d.id]
+                } else {
+                    let reset = ConfigEngine.confSetUserBlock(in: text, key: d.key, value: nil)
+                    defaults[d.id] = ConfigEngine.confGetAny(from: reset, key: d.key)
+                }
+            }
+            let boot = d.storage == .bootArg || d.storage == .bootArgFlag
+            guard (boot ? bootArgs : conf) != nil, keys.contains(d.key) else { continue }
+            switch d.id {
+            case "dlss", "dlss-preset", "dlss-rr", "dlss-fg":
+                guard gpu.metalDetected, gpu.hasTensorCores, gpu.dlssInstalled else { continue }
+                if d.id == "dlss-rr" && !gpu.dlssHasRayReconstruction { continue }
+                if d.id == "dlss-fg" && (!gpu.dlssHasFrameGen || ![.ada, .blackwell].contains(gpu.architecture)) { continue }
+            case "gdq-dq" where !gpu.architecture.supportsGDQ: continue
+            case "nvconv-tf32" where !gpu.hasTensorCores: continue
+            default: break
+            }
+            supported.insert(d.id)
+        }
+        supportedIDs = supported
+        configured = fileValues
+        inherited = defaults
+        zinkKeys = keys.intersection(SystemAccess.allowedZinkEnvKeys)
+    }
+
+    /// Only probe known driver option names. A version number alone does not
+    /// distinguish custom builds. Unknown options remain read-only.
+    static func recognizedKeys(in data: Data, candidates: Set<String>) -> Set<String> {
+        candidates.filter { key in
+            ["\0", "="].contains { end in
+                let token = Data((key + end).utf8)
+                var start = data.startIndex
+                while let found = data.range(of: token, in: start..<data.endIndex) {
+                    if found.lowerBound == data.startIndex || data[found.lowerBound - 1] == 0 { return true }
+                    start = found.upperBound
+                }
+                return false
+            }
+        }
+    }
+
+    public static func read(gpu: GpuHardwareInfo) async -> DriverSettings {
+        let args = await SystemAccess.readBootArgsIfAvailable()
+        return inspect(gpu: gpu, bootArgs: args)
+    }
+
+    static func inspect(gpu: GpuHardwareInfo, bootArgs: String?, root: String = "") -> DriverSettings {
+        let dates = modificationDates(root: root)
+        let conf = try? String(contentsOfFile: root + DriverCatalog.confPath, encoding: .utf8)
+        let configKeys = Set(DriverCatalog.all.filter { $0.storage == .confUserBlock || $0.storage == .confTopLevel }.map(\.key))
+        let bootKeys = Set(DriverCatalog.all.map(\.key)).subtracting(configKeys)
+        var keys: Set<String> = []
+        func probe(_ path: String, _ candidates: Set<String>) {
+            guard let data = try? Data(contentsOf: URL(fileURLWithPath: root + path), options: .mappedIfSafe) else { return }
+            keys.formUnion(recognizedKeys(in: data, candidates: candidates.subtracting(keys)))
+        }
+        let installed = FileManager.default.isReadableFile(atPath: root + metal)
+        if installed {
+            probe(metal, configKeys.union(["nvmultigpu"]))
+            probe(nvk, configKeys)
+        }
+        for path in kexts { probe(path, bootKeys) }
+        if FileManager.default.isReadableFile(atPath: root + SystemAccess.zinkCglBridgePath) {
+            probe(SystemAccess.zinkCglBridgePath, SystemAccess.allowedZinkEnvKeys)
+            probe(zink, SystemAccess.allowedZinkEnvKeys)
+        }
+        return DriverSettings(conf: conf, bootArgs: bootArgs, keys: keys, gpu: gpu,
+                              version: SystemAccess.readDriverVersion(at: root + SystemAccess.versionPath),
+                              metalInstalled: installed, fileDates: dates, root: root)
+    }
+
+    public func permits(_ plan: ApplyPlan) -> Bool {
+        plan.changes.allSatisfy { supportedIDs.contains($0.id) }
+    }
+
+    public func stillMatches(_ other: DriverSettings, for plan: ApplyPlan) -> Bool {
+        version == other.version && fileDates == other.fileDates && other.permits(plan) && (plan.newConfText == nil || conf == other.conf)
+            && (plan.newBootArgs == nil || bootArgs == other.bootArgs)
+    }
+
+    public func verifies(_ plan: ApplyPlan) -> Bool {
+        guard permits(plan) else { return false }
+        return plan.changes.allSatisfy { change in
+            guard overrides[change.id] == change.newValue else { return false }
+            if change.descriptor.storage == .confUserBlock, let value = change.newValue {
+                return configured[change.id] == value
+            }
+            return true
+        }
+    }
+}

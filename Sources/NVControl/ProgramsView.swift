@@ -13,11 +13,11 @@ struct ProgramsView: View {
     private var l: L10n { viewModel.l10n }
 
     private var parsedFps: (globalLimit: Int, appRules: [FpsRule]) {
-        ConfigEngine.parseFpsRules(viewModel.value(for: "fps-limit"))
+        ConfigEngine.parseFpsRules(viewModel.configuredDraft(for: "fps-limit"))
     }
 
     private var parsedCards: (globalCard: Int?, appRules: [CardRule]) {
-        ConfigEngine.parseCardRules(viewModel.value(for: "card"))
+        ConfigEngine.parseCardRules(viewModel.configuredDraft(for: "card"))
     }
 
     private var sandboxNvdecList: [String] {
@@ -34,10 +34,10 @@ struct ProgramsView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
-                fpsSection
-                nvdecSection
+                fpsSection.disabled(!viewModel.canEdit("fps-limit"))
+                nvdecSection.disabled(!viewModel.canEdit("sandbox-nvdec"))
                 videoCodecSection
-                multiGpuSection
+                multiGpuSection.disabled(!viewModel.canEdit("card"))
             }
             .padding(.horizontal, 24)
             .padding(.top, 18)
@@ -48,20 +48,20 @@ struct ProgramsView: View {
     // MARK: - Per-App FPS Limit
 
     private var fpsSection: some View {
-        ProGroupCard(title: l.t("按应用限制帧率（NVMTL_FPS_LIMIT）", "Per-Application Frame Rate Limit (NVMTL_FPS_LIMIT)"), icon: "speedometer") {
+        ProGroupCard(title: l.t("Giới hạn FPS theo từng ứng dụng (NVMTL_FPS_LIMIT)", "Per-Application Frame Rate Limit (NVMTL_FPS_LIMIT)"), icon: "speedometer") {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(l.t("系统全局默认帧率上限", "Default Global FPS Cap"))
+                        Text(l.t("Giới hạn FPS mặc định toàn hệ thống", "Default Global FPS Cap"))
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(NVTheme.textPrimary)
-                        Text(l.t("适用于下方列表之外的所有应用（WindowServer 永不受限）。", "Applies to all apps not listed below (WindowServer is never capped)."))
+                        Text(l.t("Áp dụng cho mọi app không nằm trong danh sách dưới (WindowServer luôn không bị giới hạn).", "Applies to all apps not listed below (WindowServer is never capped)."))
                             .font(.system(size: 11.5))
                             .foregroundStyle(NVTheme.textSecondary)
                     }
                     Spacer()
                     HStack(spacing: 3) {
-                        ForEach([0, 60, 120, 144, 240], id: \.self) { cap in
+                        ForEach(Array(Set([0, 60, 120, 144, 240, parsedFps.globalLimit])).sorted(), id: \.self) { cap in
                             let active = parsedFps.globalLimit == cap
                             Button {
                                 let encoded = ConfigEngine.encodeFpsRules(globalLimit: cap, appRules: parsedFps.appRules)
@@ -89,7 +89,7 @@ struct ProgramsView: View {
                 Rectangle().fill(NVTheme.hairline).frame(height: 1)
 
                 HStack(spacing: 8) {
-                    TextField(l.t("进程名（例如：Minecraft、java、Cyberpunk2077）", "Process name (e.g. Minecraft, java)"), text: $newFpsApp)
+                    TextField(l.t("Tên tiến trình (vd: Minecraft, java, Cyberpunk2077)", "Process name (e.g. Minecraft, java)"), text: $newFpsApp)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12.5))
                         .padding(.horizontal, 10)
@@ -102,7 +102,7 @@ struct ProgramsView: View {
                             newFpsApp = exec
                         }
                     } label: {
-                        Text(l.t("选择 .app…", "Pick .app…"))
+                        Text(l.t("Chọn .app…", "Pick .app…"))
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(NVTheme.textPrimary)
                             .padding(.horizontal, 10)
@@ -119,7 +119,7 @@ struct ProgramsView: View {
                     Button {
                         addFpsRule()
                     } label: {
-                        Text(l.t("添加", "Add"))
+                        Text(l.t("Thêm", "Add"))
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 13)
@@ -132,7 +132,7 @@ struct ProgramsView: View {
                 .padding(16)
 
                 if parsedFps.appRules.isEmpty {
-                    Text(l.t("尚未配置应用专属帧率规则。", "No per-app FPS overrides configured yet."))
+                    Text(l.t("Chưa có quy tắc FPS riêng cho ứng dụng nào.", "No per-app FPS overrides configured yet."))
                         .font(.system(size: 11.5))
                         .foregroundStyle(NVTheme.textTertiary)
                         .padding(.horizontal, 16)
@@ -156,7 +156,7 @@ struct ProgramsView: View {
                                 .font(.system(size: 12.5, weight: .medium, design: .monospaced))
                                 .foregroundStyle(NVTheme.textPrimary)
                             Spacer()
-                            StatusPill(text: rule.limit == 0 ? l.t("不限制", "Unlimited") : "\(rule.limit) FPS", tone: .neutral)
+                            StatusPill(text: rule.limit == 0 ? l.t("Không giới hạn", "Unlimited") : "\(rule.limit) FPS", tone: .neutral)
                             Button {
                                 var next = parsedFps.appRules
                                 next.removeAll { $0.appName == rule.appName }
@@ -190,10 +190,10 @@ struct ProgramsView: View {
     // MARK: - Sandbox NVDEC
 
     private var nvdecSection: some View {
-        ProGroupCard(title: l.t("沙盒应用 GPU 视频解码（NVMTL_SANDBOX_NVDEC）", "Sandboxed Hardware Video Decode Allowlist"), icon: "film") {
+        ProGroupCard(title: l.t("Giải mã Video GPU cho App Sandbox (NVMTL_SANDBOX_NVDEC)", "Sandboxed Hardware Video Decode Allowlist"), icon: "film") {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    TextField(l.t("进程名（例如：Stremio、IINA）", "Process name (e.g. Stremio, IINA)"), text: $newNvdecApp)
+                    TextField(l.t("Tên tiến trình (vd: Stremio, IINA)", "Process name (e.g. Stremio, IINA)"), text: $newNvdecApp)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12.5))
                         .padding(.horizontal, 10)
@@ -206,7 +206,7 @@ struct ProgramsView: View {
                             newNvdecApp = exec
                         }
                     } label: {
-                        Text(l.t("选择 .app…", "Pick .app…"))
+                        Text(l.t("Chọn .app…", "Pick .app…"))
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(NVTheme.textPrimary)
                             .padding(.horizontal, 10)
@@ -224,7 +224,7 @@ struct ProgramsView: View {
                         viewModel.setValue(next.joined(separator: ","), for: "sandbox-nvdec")
                         newNvdecApp = ""
                     } label: {
-                        Text(l.t("添加应用", "Add App"))
+                        Text(l.t("Thêm app", "Add App"))
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 12)
@@ -236,7 +236,7 @@ struct ProgramsView: View {
                 }
 
                 if sandboxNvdecList.isEmpty {
-                    Text(l.t("白名单中暂无沙盒应用。", "No sandboxed apps currently allowlisted."))
+                    Text(l.t("Chưa có ứng dụng Sandbox nào trong danh sách.", "No sandboxed apps currently allowlisted."))
                         .font(.system(size: 11.5))
                         .foregroundStyle(NVTheme.textTertiary)
                 } else {
@@ -272,7 +272,7 @@ struct ProgramsView: View {
     // MARK: - Video Codecs
 
     private var videoCodecSection: some View {
-        ProGroupCard(title: l.t("硬件视频编解码器", "Hardware Video Codecs"), icon: "play.rectangle") {
+        ProGroupCard(title: l.t("Bộ giải mã & mã hóa Video phần cứng", "Hardware Video Codecs"), icon: "play.rectangle") {
             VStack(spacing: 0) {
                 ForEach(Array(videoToggles.enumerated()), id: \.element.id) { idx, desc in
                     ProSettingRow(descriptor: desc, viewModel: viewModel)
@@ -287,10 +287,10 @@ struct ProgramsView: View {
     // MARK: - Multi-GPU Card Assignment
 
     private var multiGpuSection: some View {
-        ProGroupCard(title: l.t("按应用分配多 GPU（NVMTL_CARD）", "Multi-GPU Assignment (NVMTL_CARD)"), icon: "square.stack.3d.up") {
+        ProGroupCard(title: l.t("Phân bổ đa GPU theo ứng dụng (NVMTL_CARD)", "Multi-GPU Assignment (NVMTL_CARD)"), icon: "square.stack.3d.up") {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    TextField(l.t("进程名（例如：Blender）", "Process name (e.g. Blender)"), text: $newCardApp)
+                    TextField(l.t("Tên tiến trình (vd: Blender)", "Process name (e.g. Blender)"), text: $newCardApp)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12.5))
                         .padding(.horizontal, 10)
@@ -303,7 +303,7 @@ struct ProgramsView: View {
                             newCardApp = exec
                         }
                     } label: {
-                        Text(l.t("选择 .app…", "Pick .app…"))
+                        Text(l.t("Chọn .app…", "Pick .app…"))
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(NVTheme.textPrimary)
                             .padding(.horizontal, 10)
@@ -330,7 +330,7 @@ struct ProgramsView: View {
                         viewModel.setValue(encoded, for: "card")
                         newCardApp = ""
                     } label: {
-                        Text(l.t("分配 GPU", "Assign"))
+                        Text(l.t("Gán GPU", "Assign"))
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 12)
@@ -342,7 +342,7 @@ struct ProgramsView: View {
                 }
 
                 if parsedCards.appRules.isEmpty {
-                    Text(l.t("当前所有应用都在主 GPU（0）上运行。", "All apps currently run on the primary GPU (0)."))
+                    Text(l.t("Mọi ứng dụng hiện đang chạy trên GPU chính (0).", "All apps currently run on the primary GPU (0)."))
                         .font(.system(size: 11.5))
                         .foregroundStyle(NVTheme.textTertiary)
                 } else {

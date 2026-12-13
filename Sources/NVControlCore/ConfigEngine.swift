@@ -248,15 +248,15 @@ public enum ConfigEngine {
         var inside = false
         var value: String?
         for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            let line = String(rawLine)
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             if line == DriverCatalog.blockStart {
                 inside = true
             } else if line == DriverCatalog.blockEnd {
                 inside = false
             } else if inside {
                 let parts = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-                if parts.count == 2, String(parts[0]) == key {
-                    value = String(parts[1])
+                if parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces) == key {
+                    value = parts[1].trimmingCharacters(in: .whitespaces)
                 }
             }
         }
@@ -264,9 +264,7 @@ public enum ConfigEngine {
     }
 
     public static func confGetAny(from text: String, key: String) -> String? {
-        if let userVal = confGetUserBlock(from: text, key: key) {
-            return userVal
-        }
+        // NVMTL reads the file in order. The last assignment wins.
         var value: String?
         for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
             let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
@@ -283,10 +281,10 @@ public enum ConfigEngine {
         var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         if lines.last == "" { lines.removeLast() }
 
-        if let startIdx = lines.firstIndex(of: DriverCatalog.blockStart),
-           let endIdx = lines[startIdx...].firstIndex(of: DriverCatalog.blockEnd) {
+        if let startIdx = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == DriverCatalog.blockStart }),
+           let endIdx = lines[startIdx...].firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == DriverCatalog.blockEnd }) {
             var body = lines[(startIdx + 1)..<endIdx].filter { line in
-                line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) != key
+                line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first?.trimmingCharacters(in: .whitespaces) != key
             }
             if let value {
                 let candidate = "\(key)=\(value)"
@@ -393,6 +391,7 @@ public enum ConfigEngine {
         for desc in DriverCatalog.all {
             guard desiredValues.keys.contains(desc.id) else { continue }
             let rawDesired = desiredValues[desc.id] ?? nil
+            if rawDesired == currentValues[desc.id] { continue }
             var normalized = try normalize(desc, rawValue: rawDesired)
             if desc.storage == .bootArgFlag, normalized == "0" {
                 normalized = nil

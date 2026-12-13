@@ -8,6 +8,11 @@ private let kFocusWindowChildNotificationName = Notification.Name("io.github.gee
 private let kQuitAllNotificationName = Notification.Name("io.github.geekaudio.NVControl.quitAll")
 private let kPrefsChangedNotificationName = Notification.Name("io.github.geekaudio.NVControl.prefsChanged")
 
+private let kPauseForUpdate = Notification.Name("io.github.geekaudio.NVControl.pauseForUpdate")
+private let kAgentPaused = Notification.Name("io.github.geekaudio.NVControl.agentPaused")
+private let kNewWindowReady = Notification.Name("io.github.geekaudio.NVControl.newWindowReady")
+private let kResumeAfterUpdate = Notification.Name("io.github.geekaudio.NVControl.resumeAfterUpdate")
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     private let isDemoOnlyProcess = CommandLine.arguments.contains("--demo-only")
@@ -17,6 +22,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     // Window / Demo child state (used in --ui-window or --demo-only modes)
     private var standaloneDemo: GPUDemoWindowController?
     private var mainWindow: NSWindow?
+    private static let windowLock = "io.github.geekaudio.NVControl.ui.lock"
+    private static let agentLock = "io.github.geekaudio.NVControl.main.lock"
+    private static let updateTokenKey = "NVCONTROL_RESTART_TOKEN"
+    private static let windowIDKey = "NVCONTROL_WINDOW_ID"
+    private var windowID: String?
+    private var handingOff = false
+    private var agentPaused = false
+    private var newWindowReady = false
+    private var restartToken: String?
     private var singleInstanceLockFD: Int32 = -1
 
     // Zero-Metal / Zero-SwiftUI Menu Bar Agent state (default process)
@@ -62,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let langIdx = CommandLine.arguments.firstIndex(of: "--lang")
             let langCode = langIdx.flatMap { CommandLine.arguments.indices.contains($0 + 1) ? CommandLine.arguments[$0 + 1] : nil }
             Task { @MainActor in
-                await self.runHeadlessUICapture(outputDir: outDir, language: AppLanguage(rawValue: langCode ?? "") ?? .zh)
+                await self.runHeadlessUICapture(outputDir: outDir, language: AppLanguage.resolve(langCode, fallback: .zh))
                 exit(0)
             }
             return
@@ -82,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             let langIdx = CommandLine.arguments.firstIndex(of: "--lang")
             let langCode = langIdx.flatMap { CommandLine.arguments.indices.contains($0 + 1) ? CommandLine.arguments[$0 + 1] : nil }
-            let language = langCode.flatMap(AppLanguage.init(rawValue:)) ?? .preferred
+            let language = AppLanguage.resolve(langCode, fallback: .preferred)
             let controller = GPUDemoWindowController()
             standaloneDemo = controller
 
@@ -99,7 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 name: kPrefsChangedNotificationName,
                 object: nil
             )
-            controller.present(mode: mode, isChinese: language == .zh)
+            controller.present(mode: mode, language: language)
             return
         }
 
@@ -108,7 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             NSApp.disableRelaunchOnLogin()
             // Isolated UI window process: loads SwiftUI + Metal ONLY while the control window is open.
             // Closing the window exits this process so macOS reclaims 100% of Metal/NVK/SwiftUI RAM!
-            if !acquireLock(filename: "io.github.geekaudio.NVControl.ui.lock") {
+            if !acquireLock(filename: Self.windowLock) {
                 DistributedNotificationCenter.default().postNotificationName(
                     kFocusWindowChildNotificationName,
                     object: nil,
@@ -118,10 +132,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 exit(0)
             }
 
-            setupWindowChildAppMenu()
             viewModel.onLanguageChange = { [weak self] in
                 self?.setupWindowChildAppMenu()
             }
+            setupWindowChildAppMenu()
             let dnc = DistributedNotificationCenter.default()
             dnc.addObserver(
                 self,
@@ -136,8 +150,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 object: nil
             )
 
+            windowID = ProcessInfo.processInfo.environment[Self.windowIDKey]
+            dnc.addObserver(self, selector: #selector(handleUpdateSignal(_:)), name: kAgentPaused, object: windowID)
+            dnc.addObserver(self, selector: #selector(handleUpdateSignal(_:)), name: kNewWindowReady, object: nil)
+            viewModel.restartForUpdate = { [weak self] in
+                guard let self else { throw AppUpdateError.restart }
+                try await self.restartUpdatedApp()
+            }
             viewModel.start()
             openMainWindow()
+            if mainWindow?.isVisible == true, let token = ProcessInfo.processInfo.environment[Self.updateTokenKey], UUID(uuidString: token) != nil {
+                dnc.postNotificationName(kNewWindowReady, object: token, userInfo: nil, deliverImmediately: true)
+            }
             return
         }
 
@@ -146,7 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             arguments: CommandLine.arguments,
             event: NSAppleEventManager.shared().currentAppleEvent
         )
-        if !acquireLock(filename: "io.github.geekaudio.NVControl.main.lock") {
+        if !acquireLock(filename: Self.agentLock) {
             guard !backgroundLaunch else { exit(0) }
             DistributedNotificationCenter.default().postNotificationName(
                 kReopenNotificationName,
@@ -179,6 +203,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             object: nil
         )
 
+        dnc.addObserver(self, selector: #selector(handleUpdateHandoff(_:)), name: kPauseForUpdate, object: nil)
+        dnc.addObserver(self, selector: #selector(handleUpdateHandoff(_:)), name: kResumeAfterUpdate, object: nil)
         loadAgentPrefs()
         agentSmiPath = SystemAccess.locateSmiBinary()
         setupMenuBarAgent()
@@ -193,6 +219,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
+    // The old menu agent and window stay alive until the new window reports readiness.
+    // Only the window owned by this agent can request a handoff.
+    @objc private func handleUpdateHandoff(_ notification: Notification) {
+        guard let child = uiWindowProcess, child.isRunning,
+              let owner = notification.object as? String, owner == windowID else { return }
+        if notification.name == kPauseForUpdate {
+            guard !handingOff else { return }
+            handingOff = true
+            releaseLock()
+            DistributedNotificationCenter.default().postNotificationName(
+                kAgentPaused, object: owner, userInfo: nil, deliverImmediately: true
+            )
+        } else if handingOff {
+            handingOff = false
+            if !acquireLock(filename: Self.agentLock) { NSApp.terminate(nil) }
+        }
+    }
+
+    @objc private func handleUpdateSignal(_ notification: Notification) {
+        if notification.name == kAgentPaused {
+            agentPaused = true
+        } else if notification.name == kNewWindowReady, notification.object as? String == restartToken {
+            newWindowReady = true
+        }
+    }
+
+    private func restartUpdatedApp() async throws {
+        let center = DistributedNotificationCenter.default()
+        guard let owner = windowID, let executable = Bundle.main.executableURL else { throw AppUpdateError.restart }
+        let token = UUID().uuidString
+        restartToken = token
+        newWindowReady = false
+        agentPaused = false
+        defer { restartToken = nil }
+        center.postNotificationName(kPauseForUpdate, object: owner, userInfo: nil, deliverImmediately: true)
+        for _ in 0..<40 where !agentPaused {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+
+        let replacement = Process()
+        replacement.executableURL = executable
+        var environment = ProcessInfo.processInfo.environment
+        environment[Self.updateTokenKey] = token
+        replacement.environment = environment
+        do {
+            guard agentPaused else { throw AppUpdateError.restart }
+            releaseLock()
+            try replacement.run()
+            for _ in 0..<200 {
+                guard replacement.isRunning else { break }
+                if newWindowReady { return }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            throw AppUpdateError.restart
+        } catch {
+            if replacement.isRunning {
+                NSRunningApplication(processIdentifier: replacement.processIdentifier)?.terminate()
+                for _ in 0..<30 where replacement.isRunning {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                if replacement.isRunning { replacement.terminate() }
+            }
+            if singleInstanceLockFD < 0 { _ = acquireLock(filename: Self.windowLock) }
+            center.postNotificationName(kResumeAfterUpdate, object: owner, userInfo: nil, deliverImmediately: true)
+            throw error
+        }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        !isUIWindowProcess || !viewModel.isInstallingUpdate
+    }
+
     @objc private func handleDistributedReopen(_ notification: Notification) {
         launchOrFocusUIWindow()
     }
@@ -205,7 +303,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if isDemoOnlyProcess {
             if let rawLanguage = notification.object as? String,
                let language = AppLanguage(rawValue: rawLanguage) {
-                standaloneDemo?.updateLanguage(isChinese: language == .zh)
+                standaloneDemo?.updateLanguage(language)
             }
             return
         }
@@ -216,6 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func handleQuitAllNotification(_ notification: Notification) {
+        guard !handingOff, !(isUIWindowProcess && viewModel.isInstallingUpdate) else { return }
         NSApp.terminate(nil)
     }
 
@@ -264,9 +363,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let mainMenu = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        let l = viewModel.l10n
-        let closeTitle = l.t("关闭窗口（收起到菜单栏）", "Close Window")
-        let quitTitle = l.t("完全退出 NVControl", "Quit NVControl Completely")
+        let l10n = viewModel.l10n
+        let closeTitle = l10n.t("Đóng cửa sổ (Thu gọn Menu Bar)", "Close Window")
+        let quitTitle = l10n.t("Thoát hoàn toàn NVControl", "Quit NVControl Completely")
 
         let closeItem = NSMenuItem(title: closeTitle, action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         appMenu.addItem(closeItem)
@@ -281,6 +380,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func quitEntireAppFromWindowChild(_ sender: Any?) {
+        guard !viewModel.isInstallingUpdate else { return }
         DistributedNotificationCenter.default().postNotificationName(
             kQuitAllNotificationName,
             object: nil,
@@ -312,6 +412,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func windowDidBecomeKey(_ notification: Notification) {
         viewModel.isMainWindowVisible = true
+        if isUIWindowProcess {
+            Task { await viewModel.refreshInstalledDriver() }
+        }
     }
 
     func windowDidChangeOcclusionState(_ notification: Notification) {
@@ -458,9 +561,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         agentReadFastTelemetry()
         updateAgentStatusTitle()
 
-        let isZH = (agentLanguage == .zh)
+        let l10n = L10n(lang: agentLanguage)
         let titleItem = NSMenuItem(
-            title: isZH ? "NVControl · GPU 监控" : "NVControl · GPU Monitor",
+            title: l10n.t("NVControl · Giám sát GPU", "NVControl · GPU Monitor"),
             action: nil,
             keyEquivalent: ""
         )
@@ -478,24 +581,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             metrics.append("GPU \(u)%")
         }
         let metricsLine = metrics.isEmpty
-            ? (isZH ? "正在等待 GPU 遥测信号" : "Waiting for GPU telemetry")
+            ? l10n.t("Telemetry đang chờ tín hiệu GPU", "Waiting for GPU telemetry")
             : metrics.joined(separator: "  ·  ")
         let mItem = NSMenuItem(title: metricsLine, action: nil, keyEquivalent: "")
         mItem.isEnabled = false
         menu.addItem(mItem)
 
-        let vramStr = agentKernel.vramBudgetBytes > 0
+        let vramStr = !agentKernel.hasVRAMReading ? "— VRAM" : agentKernel.vramBudgetBytes > 0
             ? String(format: "%.0f / %.0f MiB VRAM", agentKernel.vramMappedMiB, agentKernel.vramBudgetMiB)
             : String(format: "%.0f MiB VRAM", agentKernel.vramMappedMiB)
-        let l = L10n(lang: agentLanguage)
-        let kLine = String(format: l.t("%@  ·  锁定内存 %.0f MiB", "%@  ·  Wired %.0f MiB"), vramStr, agentKernel.wiredMiB)
+        let wired = agentKernel.hasWiredReading ? String(format: "%.0f MiB", agentKernel.wiredMiB) : "—"
+        let kLine = "\(vramStr)  ·  \(l10n.t("RAM Wired", "Wired")) \(wired)"
         let kItem = NSMenuItem(title: kLine, action: nil, keyEquivalent: "")
         kItem.isEnabled = false
         menu.addItem(kItem)
 
         if FileManager.default.fileExists(atPath: NullMothGameModeStatus.activeMarkerPath) {
             let gmItem = NSMenuItem(
-                title: l.t("NullMoth 游戏模式：运行中", "NullMoth Game Mode: Active"),
+                title: l10n.t("NullMoth Game Mode: Đang hoạt động", "NullMoth Game Mode: Active"),
                 action: nil,
                 keyEquivalent: ""
             )
@@ -506,7 +609,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.addItem(.separator())
 
         let openItem = NSMenuItem(
-            title: isZH ? "打开 NVControl…" : "Open NVControl…",
+            title: l10n.t("Mở bảng điều khiển NVControl…", "Open NVControl…"),
             action: #selector(menuOpenMainWindow(_:)),
             keyEquivalent: "o"
         )
@@ -514,7 +617,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.addItem(openItem)
 
         let dlssItem = NSMenuItem(
-            title: l.t("测试 DLSS 4（Port Horizon RTX）", "Test DLSS 4 (Port Horizon RTX)"),
+            title: l10n.t("Test DLSS 4 (Port Horizon RTX)", "Test DLSS 4 (Port Horizon RTX)"),
             action: #selector(menuRunDlssDemo(_:)),
             keyEquivalent: ""
         )
@@ -522,7 +625,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.addItem(dlssItem)
 
         let rtItem = NSMenuItem(
-            title: isZH ? "测试光线追踪（BVH）" : "Test Ray Tracing (BVH)",
+            title: l10n.t("Test Ray Tracing (BVH)", "Test Ray Tracing (BVH)"),
             action: #selector(menuRunRtDemo(_:)),
             keyEquivalent: ""
         )
@@ -532,7 +635,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(
-            title: isZH ? "退出 NVControl" : "Quit NVControl",
+            title: l10n.t("Thoát NVControl", "Quit NVControl"),
             action: #selector(menuQuitAll(_:)),
             keyEquivalent: "q"
         )
@@ -553,10 +656,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func menuQuitAll(_ sender: Any?) {
+        guard !handingOff else { return }
         NSApp.terminate(nil)
     }
 
     private func launchOrFocusUIWindow() {
+        guard !handingOff else { return }
         if let running = uiWindowProcess, running.isRunning {
             DistributedNotificationCenter.default().postNotificationName(
                 kFocusWindowChildNotificationName,
@@ -572,9 +677,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let proc = Process()
         proc.executableURL = execURL
         proc.arguments = ["--ui-window"]
+        let id = UUID().uuidString
+        windowID = id
+        var environment = ProcessInfo.processInfo.environment
+        environment[Self.windowIDKey] = id
+        proc.environment = environment
         proc.terminationHandler = { [weak self] _ in
             Task { @MainActor in
+                guard self?.windowID == id else { return }
+                self?.windowID = nil
                 self?.uiWindowProcess = nil
+                if self?.handingOff == true { NSApp.terminate(nil) }
             }
         }
         do {
@@ -626,7 +739,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
-        window.backgroundColor = NSColor(red: 0.067, green: 0.075, blue: 0.086, alpha: 1.0)
+        window.backgroundColor = NSColor(NVTheme.canvasBg)
         window.appearance = NSAppearance(named: .darkAqua)
         window.minSize = NSSize(width: 960, height: 620)
         window.delegate = self
@@ -647,7 +760,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         try? FileManager.default.createDirectory(atPath: outputDir, withIntermediateDirectories: true)
 
-        viewModel.language = language
+        let viewModel = AppViewModel(language: language)
         viewModel.updateBannerDismissed = true
         viewModel.start()
         await viewModel.reloadConfigAndSystem()
@@ -659,7 +772,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         let k = SystemAccess.readKernelTelemetry()
         viewModel.kernel = k
-        fputs("[NVControl-DumpUI] gpu='\(viewModel.gpuInfo.name)' vram=\(viewModel.gpuInfo.recommendedVramMB) bar1=\(viewModel.gpuInfo.bar1SizeMB ?? -1) temp=\(viewModel.smi.temperatureC ?? -1)\n", stderr)
+        fputs("[NVControl-DumpUI] gpu='\(viewModel.gpuInfo.name)' vram=\(viewModel.gpuInfo.vramMB) workingSet=\(viewModel.gpuInfo.recommendedVramMB) bar1=\(viewModel.gpuInfo.bar1SizeMB ?? -1) temp=\(viewModel.smi.temperatureC ?? -1)\n", stderr)
 
         let baseTemp = viewModel.smi.temperatureC ?? 48.0
         let basePower = viewModel.smi.powerW ?? 14.0
@@ -695,7 +808,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.title = "NVControl"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.backgroundColor = NSColor(red: 0.067, green: 0.075, blue: 0.086, alpha: 1.0)
+        window.backgroundColor = NSColor(NVTheme.canvasBg)
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentViewController = hosting
         window.minSize = targetSize
@@ -750,7 +863,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             backing: .buffered,
             defer: false
         )
-        popWin.backgroundColor = NSColor(red: 0.067, green: 0.075, blue: 0.086, alpha: 1.0)
+        popWin.backgroundColor = NSColor(NVTheme.canvasBg)
         popWin.isOpaque = true
         popWin.appearance = NSAppearance(named: .darkAqua)
         popWin.contentViewController = popHosting

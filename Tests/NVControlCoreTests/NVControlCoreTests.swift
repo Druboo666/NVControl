@@ -447,6 +447,32 @@ final class NVControlCoreTests: XCTestCase {
         XCTAssertFalse(gpu.isSmallBar)
     }
 
+    func testGpuMemoryUsesOnlySelectedDeviceAndValidSizes() {
+        let missing = SystemAccess.readGpuMemory(registryID: 0)
+        XCTAssertNil(missing.totalMB)
+        XCTAssertNil(missing.bar1MB)
+        let bytes = NSNumber(value: 12 * 1024 * 1024 * 1024)
+        XCTAssertEqual(SystemAccess.totalVramMB(totalMB: 8192, totalBytes: bytes, statisticsBytes: nil), 8192)
+        XCTAssertEqual(SystemAccess.totalVramMB(totalMB: 0, totalBytes: bytes, statisticsBytes: nil), 12288)
+        XCTAssertEqual(SystemAccess.totalVramMB(totalMB: nil, totalBytes: -1, statisticsBytes: bytes), 12288)
+        XCTAssertNil(SystemAccess.totalVramMB(totalMB: nil, totalBytes: 0, statisticsBytes: nil))
+    }
+
+    func testVramPrefersDriverTotalOverMetalWorkingSet() {
+        var gpu = GpuHardwareInfo()
+        gpu.recommendedVramMB = 5816
+        XCTAssertEqual(gpu.vramMB, 5816)
+        gpu.totalVramMB = 8192
+        XCTAssertEqual(gpu.vramMB, 8192)
+        XCTAssertEqual(gpu.recommendedVramMB, 5816)
+
+        // BAR1 larger than the working set but smaller than VRAM is still Small-BAR.
+        gpu.bar1SizeMB = 6144
+        XCTAssertTrue(gpu.isSmallBar)
+        gpu.bar1SizeMB = 8192
+        XCTAssertFalse(gpu.isSmallBar)
+    }
+
     func testBareBootArgFlagRoundTripForTuringAndSmallBar() throws {
         let base = "keepsyms=1 alcid=11 nvfb=1 nvaccel=1"
         let planOn = try ConfigEngine.buildPlan(
@@ -1060,5 +1086,44 @@ final class NVControlCoreTests: XCTestCase {
         XCTAssertTrue(script.contains("AppleMobileDevice.kext"))
         XCTAssertTrue(script.contains("trap cleanup EXIT"))
         XCTAssertTrue(script.contains("nvram 'boot-args=-v keepsyms=1 nvrms3fix=1'"))
+    }
+
+    func testLocalizedTextFillsAndReordersPlaceholders() {
+        let text: LocalizedText = "Daemon \("running") on GPU \(2)"
+        XCTAssertEqual(text.key, "Daemon {0} on GPU {1}")
+        XCTAssertEqual(text.english, "Daemon running on GPU 2")
+        XCTAssertEqual(text.translated(using: [:]), "Daemon running on GPU 2")
+        XCTAssertEqual(
+            text.translated(using: ["Daemon {0} on GPU {1}": "GPU {1}: {0}", "running": "চলছে"]),
+            "GPU 2: চলছে"
+        )
+
+        // Placeholder-like text inside a value is left alone.
+        let nested: LocalizedText = "\("{1}") and \("b")"
+        XCTAssertEqual(nested.english, "{1} and b")
+    }
+
+    func testBanglaCoversDriverCatalogAndKeepsPlaceholders() {
+        XCTAssertEqual(
+            BanglaStrings.table.count,
+            BanglaStrings.interface.count + BanglaStrings.settings.count,
+            "A key is defined in both Bangla sections"
+        )
+
+        func tokens(_ text: String) -> [String] {
+            let pattern = /\{\d+\}|%(?:\.\d+)?[dfs%@]/
+            return text.matches(of: pattern).map { String($0.output) }
+        }
+        for (english, bangla) in BanglaStrings.table where english.contains("{") || english.contains("%.") {
+            XCTAssertEqual(tokens(english).sorted(), tokens(bangla).sorted(), english)
+        }
+
+        for d in DriverCatalog.all {
+            var texts = [d.title, d.subtitle]
+            if let note = d.archNote { texts.append(note) }
+            for text in texts {
+                XCTAssertNotNil(BanglaStrings.table[text], "\(d.id): \(text)")
+            }
+        }
     }
 }

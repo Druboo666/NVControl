@@ -190,14 +190,24 @@ public enum SystemAccess {
 
     public static func readKernelTelemetry() -> KernelTelemetry {
         var t = KernelTelemetry()
-        t.wiredPages = readSysctlUInt64("debug.nvrm_sys_wired_pages") ?? 0
+        if let value = readSysctlUInt64("debug.nvrm_sys_wired_pages") {
+            t.hasWiredReading = true
+            t.wiredPages = value
+        }
         t.peakWiredPages = readSysctlUInt64("debug.nvrm_sys_peak_pages") ?? 0
         t.capWiredPages = readSysctlUInt64("debug.nvrm_sys_cap_pages") ?? 0
-        t.refusedWiredAllocs = readSysctlUInt64("debug.nvrm_sys_refused") ?? 0
-        t.surfaceGpuTimeouts = readSysctlUInt64("debug.nvaccel_surface_gpu_timeouts") ?? 0
-        t.surfaceGpuWaits = readSysctlUInt64("debug.nvaccel_surface_gpu_waits") ?? 0
+        let refusedWiredAllocs = readSysctlUInt64("debug.nvrm_sys_refused")
+        t.refusedWiredAllocs = refusedWiredAllocs ?? 0
+        let surfaceGpuTimeouts = readSysctlUInt64("debug.nvaccel_surface_gpu_timeouts")
+        t.surfaceGpuTimeouts = surfaceGpuTimeouts ?? 0
+        let surfaceGpuWaits = readSysctlUInt64("debug.nvaccel_surface_gpu_waits")
+        t.surfaceGpuWaits = surfaceGpuWaits ?? 0
+        t.hasHealthReadings = refusedWiredAllocs != nil && surfaceGpuTimeouts != nil && surfaceGpuWaits != nil
         t.surfaceGpuWaitMaxUs = readSysctlUInt64("debug.nvaccel_surface_gpu_wait_max_us") ?? 0
-        t.vramMappedBytes = readSysctlUInt64("debug.nvrmfb_vram_mapped_bytes") ?? 0
+        if let value = readSysctlUInt64("debug.nvrmfb_vram_mapped_bytes") {
+            t.hasVRAMReading = true
+            t.vramMappedBytes = value
+        }
         t.vramBudgetBytes = readSysctlUInt64("debug.nvrmfb_vram_budget_bytes") ?? 0
         t.vramDisplayBytes = readSysctlUInt64("debug.nvrmfb_vram_display_bytes") ?? 0
         t.flipCount = readSysctlUInt64("debug.nvrmfb_flip_n") ?? 0
@@ -217,6 +227,7 @@ public enum SystemAccess {
         var swap = xsw_usage()
         var swapSize = MemoryLayout<xsw_usage>.size
         if sysctlbyname("vm.swapusage", &swap, &swapSize, nil, 0) == 0 {
+            t.hasSwapReading = true
             t.swapUsedMB = Double(swap.xsu_used) / (1024.0 * 1024.0)
             t.swapTotalMB = Double(swap.xsu_total) / (1024.0 * 1024.0)
         }
@@ -337,6 +348,13 @@ public enum SystemAccess {
         if res.exitCode != 0 {
             throw SystemCommandError.executionFailed(res.stderr.isEmpty ? "launchctl batch update failed" : res.stderr)
         }
+        let actual = await readLiveZinkControls().envLines
+        for (key, value) in updates {
+            let line = actual.first { $0.hasPrefix(key + "=") }
+            guard line == value.map({ key + "=" + $0 }) else {
+                throw SystemCommandError.executionFailed("Could not verify \(key)")
+            }
+        }
     }
 
     public static func resetAllLiveZinkEnv() async throws {
@@ -371,8 +389,53 @@ public enum SystemAccess {
         return parseBar1SizeMB(fromNvrmBars: str)
     }
 
+    static func totalVramMB(totalMB: NSNumber?, totalBytes: NSNumber?, statisticsBytes: NSNumber?) -> Int? {
+        if let totalMB, totalMB.intValue > 0 { return totalMB.intValue }
+        for bytes in [totalBytes, statisticsBytes].compactMap({ $0 }) {
+            let mb = bytes.int64Value / (1024 * 1024)
+            if mb > 0 { return Int(mb) }
+        }
+        return nil
+    }
+
+    /// NVAccel and NVRM are sibling services on the same PCI device. Tie both
+    /// readings to Metal's registry ID even when service enumeration order differs.
+    static func readGpuMemory(registryID: UInt64) -> (totalMB: Int?, bar1MB: Int?) {
+        guard registryID != 0, let matching = IORegistryEntryIDMatching(registryID) else { return (nil, nil) }
+        let accelerator = IOServiceGetMatchingService(kIOMainPortDefault, matching)
+        guard accelerator != IO_OBJECT_NULL else { return (nil, nil) }
+        defer { IOObjectRelease(accelerator) }
+        guard IOObjectConformsTo(accelerator, "NVAccel") != 0 ||
+              IOObjectConformsTo(accelerator, "NVRM") != 0 else { return (nil, nil) }
+
+        var pci: io_registry_entry_t = 0
+        guard IORegistryEntryGetParentEntry(accelerator, kIOServicePlane, &pci) == KERN_SUCCESS else {
+            return (nil, nil)
+        }
+        defer { IOObjectRelease(pci) }
+        guard IOObjectConformsTo(pci, "IOPCIDevice") != 0 else { return (nil, nil) }
+
+        func property(_ key: String) -> Any? {
+            IORegistryEntrySearchCFProperty(pci, kIOServicePlane, key as CFString, kCFAllocatorDefault,
+                                            IOOptionBits(kIORegistryIterateRecursively))
+        }
+        let stats = IORegistryEntryCreateCFProperty(accelerator, "PerformanceStatistics" as CFString,
+                                                    kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any]
+        let total = totalVramMB(totalMB: property("VRAM,totalMB") as? NSNumber,
+                                totalBytes: property("VRAM,totalsize") as? NSNumber,
+                                statisticsBytes: stats?["vramTotalBytes"] as? NSNumber)
+        let bars = property("nvrm-bars") as? String
+        return (total, bars.flatMap(parseBar1SizeMB(fromNvrmBars:)))
+    }
+
+    static let versionPath = "/Library/NullMoth/driver-version"
+
     public static func readDriverVersion() -> String? {
-        guard let raw = try? String(contentsOfFile: "/Library/NullMoth/driver-version", encoding: .utf8) else {
+        readDriverVersion(at: versionPath)
+    }
+
+    static func readDriverVersion(at path: String) -> String? {
+        guard let raw = try? String(contentsOfFile: path, encoding: .utf8) else {
             return nil
         }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -394,7 +457,11 @@ public enum SystemAccess {
         guard allowedLiveSysctls.contains(name), (value == 0 || value == 1) else {
             throw SystemCommandError.executionFailed("Refused invalid live sysctl \(name)=\(value)")
         }
+        guard readSysctlInt32(name) != nil else { throw SystemCommandError.executionFailed("Unavailable: \(name)") }
         try await runPrivilegedShell("/usr/sbin/sysctl -w \(shellSingleQuote("\(name)=\(value)"))")
+        guard readSysctlInt32(name) == value else {
+            throw SystemCommandError.executionFailed("Could not verify \(name)=\(value)")
+        }
     }
 
     // MARK: - GPU Metal Hardware Discovery
@@ -437,16 +504,18 @@ public enum SystemAccess {
     public static func readGpuHardwareInfo() -> GpuHardwareInfo {
         var info = GpuHardwareInfo()
         let devices = MTLCopyAllDevices()
-        let chosen = devices.first(where: { $0.name.localizedCaseInsensitiveContains("nvidia") || $0.name.localizedCaseInsensitiveContains("rtx") || $0.name.localizedCaseInsensitiveContains("gtx") })
-            ?? devices.first(where: { !$0.isLowPower })
+        let nvidia = devices.first(where: { $0.name.localizedCaseInsensitiveContains("nvidia") || $0.name.localizedCaseInsensitiveContains("rtx") || $0.name.localizedCaseInsensitiveContains("gtx") })
+        let chosen = nvidia ?? devices.first(where: { !$0.isLowPower })
             ?? MTLCreateSystemDefaultDevice()
 
         if let dev = chosen {
             info.name = dev.name
             info.architecture = GpuArchitecture.detect(from: dev.name)
-            info.hasTensorCores = GpuArchitecture.detectHasTensorCores(from: dev.name)
+            info.hasTensorCores = nvidia != nil && GpuArchitecture.detectHasTensorCores(from: dev.name)
             info.recommendedVramMB = Int(dev.recommendedMaxWorkingSetSize / (1024 * 1024))
-            info.bar1SizeMB = readBar1SizeMB()
+            let memory = readGpuMemory(registryID: dev.registryID)
+            info.bar1SizeMB = memory.bar1MB
+            info.totalVramMB = memory.totalMB ?? 0
             info.hasUnifiedMemory = dev.hasUnifiedMemory
             info.metalDetected = true
             info.supportsRaytracing = dev.supportsRaytracing
@@ -579,8 +648,12 @@ public enum SystemAccess {
     }
 
     public static func readBootArgs() async -> String {
+        await readBootArgsIfAvailable() ?? ""
+    }
+
+    static func readBootArgsIfAvailable() async -> String? {
         let res = await runProcess(executable: "/usr/sbin/nvram", arguments: ["boot-args"], timeoutSeconds: 3.0)
-        guard res.exitCode == 0, let tab = res.stdout.firstIndex(of: "\t") else { return "" }
+        guard res.exitCode == 0, let tab = res.stdout.firstIndex(of: "\t") else { return nil }
         return String(res.stdout[res.stdout.index(after: tab)...]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -1198,8 +1271,9 @@ public enum SystemAccess {
             String(format: "Host RAM: %.1f GiB", hostRAMGiB),
             "GPU: \(gpu.name) [\(gpu.architecture.rawValue)]",
             "Driver Package Version: \(readDriverVersion() ?? "unknown")",
+            "VRAM: \(gpu.totalVramMB > 0 ? "\(gpu.totalVramMB) MB" : "unknown")",
             "Metal Working Set: \(gpu.recommendedVramMB) MB (detected=\(gpu.metalDetected), tensorCores=\(gpu.hasTensorCores))",
-            "BAR1 Aperture: \(gpu.bar1SizeMB.map { "\($0) MB (\($0 < gpu.recommendedVramMB ? "Small-BAR" : "Full-BAR"))" } ?? "unknown")",
+            "BAR1 Aperture: \(gpu.bar1SizeMB.map { "\($0) MB (\(gpu.isSmallBar ? "Small-BAR" : "Full-BAR"))" } ?? "unknown")",
             ""
         ]
 

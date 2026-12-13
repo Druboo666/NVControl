@@ -149,6 +149,10 @@ public struct SmiSnapshot: Equatable, Sendable {
 }
 
 public struct KernelTelemetry: Equatable, Sendable {
+    public var hasWiredReading = false
+    public var hasHealthReadings = false
+    public var hasVRAMReading = false
+    public var hasSwapReading = false
     public var wiredPages: UInt64 = 0
     public var peakWiredPages: UInt64 = 0
     public var capWiredPages: UInt64 = 0
@@ -240,7 +244,10 @@ public struct NullMothGameModeStatus: Equatable, Sendable {
 public struct GpuHardwareInfo: Equatable, Sendable {
     public var name: String = "NVIDIA GPU"
     public var architecture: GpuArchitecture = .unknown
+    /// Metal's recommendedMaxWorkingSetSize: a per-app budget, NOT the card's VRAM size.
     public var recommendedVramMB: Int = 0
+    /// Physical VRAM reported by the driver in the IORegistry (VRAM,totalMB / vramTotalBytes).
+    public var totalVramMB: Int = 0
     public var bar1SizeMB: Int? = nil
     public var hasTensorCores: Bool = true
     public var hasUnifiedMemory: Bool = false
@@ -252,8 +259,13 @@ public struct GpuHardwareInfo: Equatable, Sendable {
     public var dlssHasFrameGen: Bool = false
 
     public var isSmallBar: Bool {
-        guard let bar1 = bar1SizeMB, bar1 > 0, recommendedVramMB > 0 else { return false }
-        return bar1 < recommendedVramMB
+        guard let bar1 = bar1SizeMB, bar1 > 0, vramMB > 0 else { return false }
+        return bar1 < vramMB
+    }
+
+    /// Best available VRAM size: driver-reported total, else the Metal working set.
+    public var vramMB: Int {
+        totalVramMB > 0 ? totalVramMB : recommendedVramMB
     }
 
     public var displayName: String {
@@ -391,6 +403,13 @@ public struct TelemetrySample: Identifiable, Sendable {
     public let powerW: Double
     public let gpuUtilPct: Double
     public let wiredMiB: Double
+
+    /// Keep missing readings as gaps in the graph. A measured zero is valid.
+    public init(smi: SmiSnapshot, kernel: KernelTelemetry) {
+        self.init(tempC: smi.temperatureC ?? .nan, powerW: smi.powerW ?? .nan,
+                  gpuUtilPct: smi.gpuUtilPct.map(Double.init) ?? .nan,
+                  wiredMiB: kernel.hasWiredReading ? kernel.wiredMiB : .nan)
+    }
 
     public init(timestamp: Date = Date(), tempC: Double, powerW: Double, gpuUtilPct: Double, wiredMiB: Double) {
         self.timestamp = timestamp

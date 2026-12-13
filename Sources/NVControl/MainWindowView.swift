@@ -15,11 +15,20 @@ struct MainWindowView: View {
                 .frame(width: 1)
             detailArea
         }
+        .disabled(viewModel.isInstallingUpdate)
         .background(NVTheme.canvasBg)
         .preferredColorScheme(.dark)
         .sheet(isPresented: $viewModel.showReviewSheet) {
             ReviewApplySheet(viewModel: viewModel)
         }
+    }
+
+    private var driverLabel: String {
+        guard let driver = viewModel.driver else { return l.t("Đang tìm driver…", "Detecting driver…") }
+        guard driver.metalInstalled else { return l.t("Không tìm thấy driver NVMTL", "NVMTL driver not found") }
+        guard driver.conf != nil else { return l.t("Không đọc được cấu hình", "Configuration unavailable") }
+        if let version = driver.version { return "NVMTL v\(version)" }
+        return l.t("Đã cài NVMTL", "NVMTL installed")
     }
 
     // MARK: - Minimal Studio Sidebar
@@ -37,9 +46,10 @@ struct MainWindowView: View {
                     Text("NVControl")
                         .font(.system(size: 14.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(NVTheme.textPrimary)
-                    Text(l.t("GPU 控制", "GPU Control"))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(NVTheme.textTertiary)
+                    Text(driverLabel)
+                        .font(.system(size: 11))
+                        .foregroundStyle(NVTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
             }
@@ -48,8 +58,9 @@ struct MainWindowView: View {
             .padding(.bottom, 18)
 
             VStack(spacing: 3) {
-                ForEach(SidebarTab.allCases) { tab in
+                ForEach(Array(SidebarTab.allCases.enumerated()), id: \.element.id) { index, tab in
                     sidebarRow(tab)
+                        .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
                 }
             }
             .padding(.horizontal, 10)
@@ -58,32 +69,31 @@ struct MainWindowView: View {
 
             SidebarLiveGpuSummary(viewModel: viewModel)
 
-            // Bottom utility bar: Language ZH/EN + Menu Bar toggle
+            // Bottom utility bar: Language + Menu Bar toggle
             HStack(spacing: 8) {
-                HStack(spacing: 2) {
-                    ForEach(AppLanguage.allCases) { lang in
-                        let active = viewModel.language == lang
-                        Button {
-                            withAnimation(.easeOut(duration: 0.14)) {
-                                viewModel.language = lang
-                            }
-                        } label: {
-                            Text(lang.shortLabel)
-                                .font(.system(size: 10.5, weight: active ? .semibold : .regular))
-                                .foregroundStyle(active ? NVTheme.textPrimary : NVTheme.textSecondary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                        .fill(active ? NVTheme.controlActive : Color.clear)
-                                )
+                Menu {
+                    Picker(l.t("Ngôn ngữ", "Language"), selection: $viewModel.language) {
+                        ForEach(AppLanguage.allCases) { language in
+                            Text(verbatim: language.displayName).tag(language)
                         }
-                        .buttonStyle(.plain)
                     }
+                    .labelsHidden()
+                    .pickerStyle(.inline)
+                } label: {
+                    Label(viewModel.language.displayName, systemImage: "globe")
+                        .labelStyle(.titleAndIcon)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(NVTheme.textPrimary)
                 }
-                .padding(2)
-                .background(NVTheme.canvasBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(NVTheme.hairline, lineWidth: 1))
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.visible)
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .frame(height: 26)
+                .background(NVTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .accessibilityLabel(l.t("Ngôn ngữ", "Language"))
+                .accessibilityValue(viewModel.language.displayName)
+                .help(l.t("Ngôn ngữ", "Language"))
 
                 Spacer()
 
@@ -98,7 +108,7 @@ struct MainWindowView: View {
                         .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(NVTheme.hairline, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
-                .help(l.t("在菜单栏显示实时 GPU 状态", "Show live GPU stats in macOS Menu Bar"))
+                .help(l.t("Hiện chỉ số GPU trên thanh Menu Bar", "Show live GPU stats in macOS Menu Bar"))
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 14)
@@ -133,6 +143,7 @@ struct MainWindowView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     // MARK: - Main Workspace
@@ -151,12 +162,12 @@ struct MainWindowView: View {
                     }
                     Spacer()
                     Button {
-                        Task { await viewModel.reloadConfigAndSystem() }
+                        Task { await viewModel.reloadConfigAndSystem(keepEdits: true) }
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "arrow.clockwise")
                                 .font(.system(size: 11, weight: .medium))
-                            Text(l.t("刷新", "Refresh"))
+                            Text(l.t("Làm mới", "Refresh"))
                                 .font(.system(size: 11.5, weight: .medium))
                         }
                         .foregroundStyle(NVTheme.textPrimary)
@@ -165,8 +176,10 @@ struct MainWindowView: View {
                         .background(NVTheme.surface, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(NVTheme.hairline, lineWidth: 1))
                     }
+                    .keyboardShortcut("r", modifiers: .command)
                     .buttonStyle(.plain)
                 }
+                .disabled(viewModel.isApplying)
                 .padding(.top, 20)
                 .padding(.horizontal, 24)
                 .padding(.bottom, 14)
@@ -180,7 +193,7 @@ struct MainWindowView: View {
                         Circle()
                             .fill(NVTheme.accent)
                             .frame(width: 7, height: 7)
-                        Text(l.t("发现新版本：NVControl v\(release.version.description)",
+                        Text(l.t("Có bản cập nhật mới: NVControl v\(release.version.description)",
                                  "Update available: NVControl v\(release.version.description)"))
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(NVTheme.textPrimary)
@@ -188,7 +201,7 @@ struct MainWindowView: View {
                         Button {
                             viewModel.openUpdateReleaseNotes()
                         } label: {
-                            Text(l.t("更新说明", "Release Notes"))
+                            Text(l.t("Xem thay đổi", "Release Notes"))
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(NVTheme.textSecondary)
                                 .padding(.horizontal, 10)
@@ -197,19 +210,7 @@ struct MainWindowView: View {
                         }
                         .buttonStyle(.plain)
 
-                        Button {
-                            viewModel.openUpdateDownload()
-                        } label: {
-                            Text(release.dmgDownloadURL != nil
-                                 ? l.t("下载安装包（.dmg）", "Download .dmg")
-                                 : l.t("下载新版本", "Download"))
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 4)
-                                .background(NVTheme.accent, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
+                        InstallUpdateButton(viewModel: viewModel)
 
                         Button {
                             viewModel.updateBannerDismissed = true
@@ -272,15 +273,15 @@ struct MainWindowView: View {
                         .fill(NVTheme.accent)
                         .frame(width: 7, height: 7)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(l.t("\(viewModel.pendingChanges.count) 项更改尚未保存", "\(viewModel.pendingChanges.count) unsaved change(s)"))
+                        Text(l.t("\(viewModel.pendingChanges.count) thay đổi chưa lưu", "\(viewModel.pendingChanges.count) unsaved change(s)"))
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(NVTheme.textPrimary)
                         if let plan = viewModel.currentPlan {
                             Text(plan.needsReboot
-                                 ? l.t("包含 boot-args 更改，保存后需要重启。", "Includes boot-args — reboot required after applying.")
+                                 ? l.t("Có thay đổi boot-args — cần khởi động lại sau khi lưu.", "Includes boot-args — reboot required after applying.")
                                  : plan.needsRelogin
-                                 ? l.t("更新 nvrm610.conf — 请重新打开应用或注销后重新登录。", "Updates nvrm610.conf — relaunch apps or log out.")
-                                 : l.t("更新 nvrm610.conf — 重新打开应用后生效。", "Updates nvrm610.conf — relaunch apps to take effect."))
+                                 ? l.t("Cập nhật nvrm610.conf — mở lại app hoặc đăng xuất lại.", "Updates nvrm610.conf — relaunch apps or log out.")
+                                 : l.t("Cập nhật nvrm610.conf — mở lại app để áp dụng.", "Updates nvrm610.conf — relaunch apps to take effect."))
                                 .font(.system(size: 11))
                                 .foregroundStyle(NVTheme.textSecondary)
                         }
@@ -289,7 +290,7 @@ struct MainWindowView: View {
                     Button {
                         viewModel.discardChanges()
                     } label: {
-                        Text(l.t("放弃更改", "Discard"))
+                        Text(l.t("Hủy bỏ", "Discard"))
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(NVTheme.textSecondary)
                             .padding(.horizontal, 12)
@@ -301,7 +302,7 @@ struct MainWindowView: View {
                     Button {
                         viewModel.showReviewSheet = true
                     } label: {
-                        Text(l.t("检查并应用…", "Review & Apply…"))
+                        Text(l.t("Xem & Áp dụng…", "Review & Apply…"))
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 14)
@@ -373,6 +374,32 @@ private struct SidebarLiveGpuSummary: View {
     }
 }
 
+struct InstallUpdateButton: View {
+    let viewModel: AppViewModel
+
+    var body: some View {
+        let l = viewModel.l10n
+        Button {
+            Task { await viewModel.installUpdate() }
+        } label: {
+            if viewModel.isInstallingUpdate {
+                Text(l.t("Đang cập nhật…", "Updating…"))
+            } else {
+                Text(l.t("Cập nhật và mở lại", "Update & Restart"))
+            }
+        }
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 6)
+        .background(NVTheme.accent, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .buttonStyle(.plain)
+        .disabled(viewModel.isCheckingUpdates || viewModel.isInstallingUpdate)
+        .help(viewModel.updateBlockedReason ?? l.t("Tải, kiểm tra và thay thế NVControl rồi mở lại ứng dụng.",
+                                                  "Download, verify and replace NVControl, then reopen it."))
+    }
+}
+
 struct ReviewApplySheet: View {
     @Bindable var viewModel: AppViewModel
     private var l: L10n { viewModel.l10n }
@@ -386,10 +413,10 @@ struct ReviewApplySheet: View {
                     .frame(width: 38, height: 38)
                     .background(NVTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(l.t("确认配置更改", "Review Configuration Changes"))
+                    Text(l.t("Xác nhận thay đổi cấu hình", "Review Configuration Changes"))
                         .font(.system(size: 15.5, weight: .semibold))
                         .foregroundStyle(NVTheme.textPrimary)
-                    Text(l.t("写入前会自动创建备份。macOS 将请求管理员密码。", "An automatic backup is saved before writing. macOS will request administrator privileges."))
+                    Text(l.t("NVControl tự tạo bản sao lưu trước khi ghi. macOS sẽ hỏi mật khẩu quản trị.", "An automatic backup is saved before writing. macOS will request administrator privileges."))
                         .font(.system(size: 11.5))
                         .foregroundStyle(NVTheme.textSecondary)
                 }
@@ -412,14 +439,16 @@ struct ReviewApplySheet: View {
                             }
                             Spacer()
                             HStack(spacing: 6) {
-                                Text(change.oldValue ?? l.t("默认", "default"))
+                                Text(l.reviewValue(change.oldValue, for: change.descriptor))
+                                    .help(change.oldValue ?? l.t("Mặc định", "default"))
                                     .font(.system(size: 11, design: .monospaced))
                                     .foregroundStyle(NVTheme.textTertiary)
                                     .strikethrough()
                                 Image(systemName: "arrow.right")
                                     .font(.system(size: 9))
                                     .foregroundStyle(NVTheme.textTertiary)
-                                Text(change.newValue ?? l.t("默认", "default"))
+                                Text(l.reviewValue(change.newValue, for: change.descriptor))
+                                    .help(change.newValue ?? l.t("Mặc định", "default"))
                                     .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(NVTheme.textPrimary)
                             }
@@ -437,7 +466,7 @@ struct ReviewApplySheet: View {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.circle.fill")
                         .foregroundStyle(NVTheme.warning)
-                    Text(l.t("NVRAM boot-args 已更改，重启 macOS 后生效。", "Updates NVRAM boot-args — takes effect after rebooting macOS."))
+                    Text(l.t("Có thay đổi NVRAM boot-args — sẽ có hiệu lực sau khi khởi động lại máy.", "Updates NVRAM boot-args — takes effect after rebooting macOS."))
                         .font(.system(size: 11.5))
                         .foregroundStyle(NVTheme.textPrimary)
                 }
@@ -447,7 +476,7 @@ struct ReviewApplySheet: View {
             }
 
             HStack {
-                Button(l.t("取消", "Cancel")) {
+                Button(l.t("Đóng", "Cancel")) {
                     viewModel.showReviewSheet = false
                 }
                 .buttonStyle(.bordered)
@@ -458,7 +487,7 @@ struct ReviewApplySheet: View {
                     if viewModel.isApplying {
                         ProgressView().controlSize(.small)
                     } else {
-                        Text(l.t("使用管理员密码应用", "Apply with Admin Password"))
+                        Text(l.t("Áp dụng với mật khẩu Admin", "Apply with Admin Password"))
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 14)
@@ -471,7 +500,7 @@ struct ReviewApplySheet: View {
             }
         }
         .padding(20)
-        .frame(width: 570)
+        .frame(width: 660)
         .background(NVTheme.canvasBg)
         .preferredColorScheme(.dark)
     }

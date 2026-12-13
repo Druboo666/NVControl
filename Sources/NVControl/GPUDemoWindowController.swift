@@ -178,8 +178,7 @@ final class GPUDemoWindowController: NSObject, NSWindowDelegate {
     private var stressButton: NSButton?
     private var timer: Timer?
 
-    private var isChinese: Bool = true
-    private var l: L10n { L10n(lang: isChinese ? .zh : .en) }
+    private var l10n = L10n(lang: .en)
     private var mode: GPUDemoMode = .dlssSplit
     private var rtEffectsEnabled: Bool = true
     private var manualSplit: Bool = false
@@ -260,8 +259,8 @@ final class GPUDemoWindowController: NSObject, NSWindowDelegate {
         horizonRig?.totalTriangles ?? 0
     }
 
-    func present(mode initialMode: GPUDemoMode, isChinese: Bool) {
-        self.isChinese = isChinese
+    func present(mode initialMode: GPUDemoMode, language: AppLanguage) {
+        l10n = L10n(lang: language)
         self.mode = initialMode
         self.rtEffectsEnabled = true
         self.manualSplit = false
@@ -286,9 +285,9 @@ final class GPUDemoWindowController: NSObject, NSWindowDelegate {
         guard setupMetalPipeline() else {
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = l.t("无法初始化 GPU 基准测试", "Unable to Initialize GPU Benchmark")
-            alert.informativeText = lastErrorMessage ?? l.t("未找到兼容的 Metal 设备。", "No compatible Metal device was found.")
-            alert.addButton(withTitle: l.t("好", "OK"))
+            alert.messageText = l10n.t("Không thể khởi tạo GPU Benchmark", "Unable to Initialize GPU Benchmark")
+            alert.informativeText = lastErrorMessage ?? l10n.t("Không tìm thấy thiết bị Metal tương thích.", "No compatible Metal device was found.")
+            alert.addButton(withTitle: l10n.t("OK", "OK"))
             alert.runModal()
             return
         }
@@ -305,11 +304,11 @@ final class GPUDemoWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    func updateLanguage(isChinese: Bool) {
-        guard self.isChinese != isChinese else { return }
-        self.isChinese = isChinese
+    func updateLanguage(_ language: AppLanguage) {
+        guard l10n.lang != language else { return }
+        l10n = L10n(lang: language)
         updateLocalizedChrome()
-        resultHostView?.rootView.isChinese = isChinese
+        resultHostView?.rootView.l10n = l10n
     }
 
     /// Headless visual verification helper: renders 4 converged cinema cuts through the exact live
@@ -535,7 +534,7 @@ final class GPUDemoWindowController: NSObject, NSWindowDelegate {
         guard let root = window?.contentView, let metalView else { return }
         let view = BenchmarkResultView(
             report: report,
-            isChinese: isChinese,
+            l10n: l10n,
             onCompareAlternate: { [weak self] in
                 guard let self else { return }
                 self.previousRunCompare = (
@@ -572,27 +571,30 @@ final class GPUDemoWindowController: NSObject, NSWindowDelegate {
     }
 
     private func updateLocalizedChrome() {
-        window?.title = l.t(
-            "NVControl · Port Horizon RTX · NVIDIA DLSS 4 与 Metal BVH 光线追踪",
+        window?.title = l10n.t(
+            "NVControl — Port Horizon RTX · NVIDIA DLSS 4 & Dò tia Metal BVH",
             "NVControl — Port Horizon RTX · NVIDIA DLSS 4 & Metal BVH Ray Tracing"
         )
-        rtToggleButton?.title = l.t("光追反射与遮蔽", "GGX RT + RTAO")
+        rtToggleButton?.title = l10n.t("GGX RT + RTAO", "GGX RT + RTAO")
 
         if benchmarkActive && !stressTestActive {
-            benchButton?.title = isChinese ? "停止基准测试" : "Stop Benchmark"
+            benchButton?.title = l10n.t("Dừng Benchmark", "Stop Benchmark")
         } else {
-            benchButton?.title = isChinese ? "基准测试（20 秒）" : "Benchmark (20s)"
+            benchButton?.title = l10n.t("Benchmark (20s)", "Benchmark (20s)")
         }
 
         if benchmarkActive && stressTestActive {
-            stressButton?.title = isChinese ? "停止压力测试" : "Stop Stress"
+            stressButton?.title = l10n.t("Dừng Stress", "Stop Stress")
         } else {
-            stressButton?.title = isChinese ? "压力测试（20 轮）" : "Stress (20×)"
+            stressButton?.title = l10n.t("Stress (20×)", "Stress (20×)")
         }
 
-        let labels: [String] = isChinese
-            ? ["分屏", "光追 + DLSS 4", "原生光追", "原始 360p"]
-            : ["Split", "RT + DLSS 4", "Native RT", "Raw 360p"]
+        let labels: [String] = [
+            l10n.t("Chia đôi", "Split"),
+            l10n.t("RT + DLSS 4", "RT + DLSS 4"),
+            l10n.t("RT Gốc", "Native RT"),
+            l10n.t("Gốc 360p", "Raw 360p")
+        ]
         for (idx, text) in labels.enumerated() {
             modeSegment?.setLabel(text, forSegment: idx)
         }
@@ -601,41 +603,41 @@ final class GPUDemoWindowController: NSObject, NSWindowDelegate {
 
     private func updateHintLine() {
         let rtTag = usingBVHRayTracing
-            ? (isChinese
-                ? "Port Horizon BVH（\(totalTriangles.formatted()) 个三角形 · 飞船舱走廊 + 主离子引擎 + DamagedHelmet PBR + 镀铬龙）"
-                : "Port Horizon BVH (\(totalTriangles.formatted()) tris · Space Ship Hallway + Primary Ion Drive + PBR Helmet + Chrome Dragon)")
-            : (isChinese ? "回退模式" : "Fallback mode")
+            ? l10n.t(
+                "Port Horizon BVH (\(totalTriangles.formatted()) tris · Space Ship Hallway + Primary Ion Drive + DamagedHelmet PBR + Rồng Chrome)",
+                "Port Horizon BVH (\(totalTriangles.formatted()) tris · Space Ship Hallway + Primary Ion Drive + PBR Helmet + Chrome Dragon)")
+            : l10n.t("Chế độ dự phòng", "Fallback mode")
 
         if benchmarkActive {
             if stressTestActive {
-                hintLabel?.stringValue = isChinese
-                    ? "正在运行 20 轮热稳定性压力测试（完成至少 2 轮后停止可查看结果） · \(rtTag)"
-                    : "Running 20-loop Thermal Stress Test (stop after ≥2 loops to inspect stability) · \(rtTag)"
+                hintLabel?.stringValue = l10n.t(
+                    "Đang chạy Stress Test 20 vòng (đo ổn định nhiệt & xung nhịp, bấm Dừng sau ≥2 vòng để xem bảng điểm) · \(rtTag)",
+                    "Running 20-loop Thermal Stress Test (stop after ≥2 loops to inspect stability) · \(rtTag)")
             } else {
-                hintLabel?.stringValue = isChinese
-                    ? "正在运行 4 段电影镜头基准测试（20 秒）并记录温度/频率/功耗曲线… · \(rtTag)"
-                    : "Running 4-cut cinema benchmark (20s) + recording Temp / Clock / Power telemetry… · \(rtTag)"
+                hintLabel?.stringValue = l10n.t(
+                    "Đang chạy 4 góc quay điện ảnh (20s) + ghi biểu đồ Nhiệt / Xung / Điện… · \(rtTag)",
+                    "Running 4-cut cinema benchmark (20s) + recording Temp / Clock / Power telemetry… · \(rtTag)")
             }
             return
         }
 
         switch mode {
         case .dlssSplit:
-            hintLabel?.stringValue = isChinese
-                ? "左：NVIDIA DLSS 4（1440×810） | 右：原生 640×360 · 拖动分隔线对比 · \(rtTag)"
-                : "LEFT: NVIDIA DLSS 4 (1440×810) | RIGHT: Raw 640×360 · Drag divider · \(rtTag)"
+            hintLabel?.stringValue = l10n.t(
+                "TRÁI: NVIDIA DLSS 4 (1440×810) | PHẢI: Gốc 640×360 · Kéo vạch so sánh · \(rtTag)",
+                "LEFT: NVIDIA DLSS 4 (1440×810) | RIGHT: Raw 640×360 · Drag divider · \(rtTag)")
         case .rtDlss:
-            hintLabel?.stringValue = isChinese
-                ? "拖动旋转相机，滚轮缩放，双击切换 4 段电影镜头 · \(rtTag)"
-                : "Drag to orbit, scroll to zoom, double-click for 4-cut cinema camera · \(rtTag)"
+            hintLabel?.stringValue = l10n.t(
+                "Kéo xoay camera, cuộn zoom, nhấp đúp 4 góc quay điện ảnh · \(rtTag)",
+                "Drag to orbit, scroll to zoom, double-click for 4-cut cinema camera · \(rtTag)")
         case .rtNative:
-            hintLabel?.stringValue = isChinese
-                ? "原生 1440×810 光线追踪（5 倍光线） · 点击“基准测试（20 秒）”或“压力测试（20 轮）” · \(rtTag)"
-                : "Native 1440×810 RT (5× rays) · Click 'Benchmark (20s)' or 'Stress (20×)' · \(rtTag)"
+            hintLabel?.stringValue = l10n.t(
+                "Ray Tracing gốc 1440×810 (5× số tia) · Bấm 'Benchmark (20s)' hoặc 'Stress (20×)' · \(rtTag)",
+                "Native 1440×810 RT (5× rays) · Click 'Benchmark (20s)' or 'Stress (20×)' · \(rtTag)")
         case .rawLowRes:
-            hintLabel?.stringValue = isChinese
-                ? "未经 DLSS 的 640×360 原始输入 · 拖动鼠标自由旋转相机 · \(rtTag)"
-                : "Raw 640×360 input without DLSS · Drag to orbit camera · \(rtTag)"
+            hintLabel?.stringValue = l10n.t(
+                "Đầu vào 640×360 chưa qua DLSS · Kéo chuột xoay camera tự do · \(rtTag)",
+                "Raw 640×360 input without DLSS · Drag to orbit camera · \(rtTag)")
         }
     }
 
@@ -756,7 +758,7 @@ final class GPUDemoWindowController: NSObject, NSWindowDelegate {
         else { grade = "SOLID" }
 
         let modeName: String = (mode == .rtNative)
-            ? (isChinese ? "原生 RT 1440×810" : "Native 1440×810 RT")
+            ? l10n.t("RT Gốc 1440×810 (Native)", "Native 1440×810 RT")
             : "RT + NVIDIA DLSS 4 (640×360 → 1440×810)"
 
         var stabilityPct: Double? = nil
@@ -867,7 +869,7 @@ final class GPUDemoWindowController: NSObject, NSWindowDelegate {
     private func setupMetalPipeline() -> Bool {
         lastErrorMessage = nil
         guard let dev = pickPreferredDevice(), let q = dev.makeCommandQueue() else {
-            lastErrorMessage = isChinese ? "未找到 Metal 设备。" : "No Metal device available."
+            lastErrorMessage = l10n.t("Không tìm thấy thiết bị Metal.", "No Metal device available.")
             return false
         }
         self.device = dev
@@ -893,7 +895,7 @@ final class GPUDemoWindowController: NSObject, NSWindowDelegate {
                 bloomBlurVPSO = try dev.makeComputePipelineState(function: fV)
             }
         } catch {
-            lastErrorMessage = l.t("着色器编译出错：\(error.localizedDescription)", "Shader error: \(error.localizedDescription)")
+            lastErrorMessage = l10n.t("Lỗi shader: \(error.localizedDescription)", "Shader error: \(error.localizedDescription)")
             return false
         }
 
@@ -1245,10 +1247,10 @@ final class GPUDemoWindowController: NSObject, NSWindowDelegate {
             if benchmarkActive && mrays > benchmarkPeakMrays {
                 benchmarkPeakMrays = mrays
             }
-            let resTag = isNativeMode ? l.t("原生 1440×810", "1440×810 Native") : "640×360 → 1440×810 (2.25×)"
+            let resTag: String = isNativeMode ? l10n.t("1440×810 Gốc", "1440×810 Native") : "640×360 → 1440×810 (2.25×)"
             let dlssTag: String = isNativeMode
-                ? l.t("DLSS 关闭", "DLSS Off")
-                : l.scalerLabel(scalerClassName)
+                ? l10n.t("DLSS Tắt", "DLSS Off")
+                : l10n.catalog(scalerClassName)
             let benchCountdown: String
             if benchmarkActive && stressTestActive {
                 let stabTxt: String
@@ -1258,19 +1260,20 @@ final class GPUDemoWindowController: NSObject, NSWindowDelegate {
                     stabTxt = ""
                 }
                 let progress = "\(min(stressLoopIndex + 1, Self.stressTargetLoops))/\(Self.stressTargetLoops)\(stabTxt)"
-                benchCountdown = l.t("  ·  压力测试 \(progress)", "  ·  STRESS \(progress)")
+                benchCountdown = l10n.t("  ·  STRESS \(progress)", "  ·  STRESS \(progress)")
             } else if benchmarkActive {
                 let cut = lastCameraCut + 1
-                let cutTag = cut > 0 ? l.t(" · 镜头 \(cut)/4", " Cut \(cut)/4") : ""
-                benchCountdown = String(
-                    format: l.t("  ·  基准测试剩余 %.1f 秒%@", "  ·  BENCH %.1fs%@"),
+                let cutTag = cut > 0 ? l10n.t(" Cảnh \(cut)/4", " Cut \(cut)/4") : ""
+                benchCountdown = l10n.format(
+                    "  ·  Còn %.1f giây%@", "  ·  BENCH %.1fs%@",
                     max(0, Self.benchmarkDurationSec - (now - benchmarkStartTime)), cutTag
                 )
             } else {
                 benchCountdown = ""
             }
-            statusLabel?.stringValue = String(
-                format: l.t("%@  ·  BVH 光追 %.1f MRays/s  ·  %.0f FPS  ·  %@%@", "%@  ·  BVH RT %.1f MRays/s  ·  %.0f FPS  ·  %@%@"),
+            statusLabel?.stringValue = l10n.format(
+                "%@  ·  BVH RT %.1f MRays/s  ·  %.0f FPS  ·  %@%@",
+                "%@  ·  BVH RT %.1f MRays/s  ·  %.0f FPS  ·  %@%@",
                 dlssTag, mrays, fps, resTag, benchCountdown
             )
             hudOverlay?.update(fps: fps, frameMs: avgMs, mrays: mrays, backend: dlssTag, detail: resTag)

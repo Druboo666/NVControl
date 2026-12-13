@@ -281,49 +281,49 @@ struct SmoothAreaChart: View {
                 let span = max(maxVal - minVal, 1.0)
                 let stepX = size.width / CGFloat(max(values.count - 1, 1))
 
-                let pts: [CGPoint] = values.enumerated().map { idx, val in
-                    let x = CGFloat(idx) * stepX
-                    let norm = min(max((val - minVal) / span, 0), 1)
-                    let y = topPad + (1 - CGFloat(norm)) * usableH
-                    return CGPoint(x: x, y: y)
-                }
-
-                var curve = Path()
-                curve.move(to: pts[0])
-                for i in 1..<pts.count {
-                    let prev = pts[i - 1]
-                    let curr = pts[i]
-                    let midX = (prev.x + curr.x) / 2
-                    curve.addCurve(
-                        to: curr,
-                        control1: CGPoint(x: midX, y: prev.y),
-                        control2: CGPoint(x: midX, y: curr.y)
-                    )
-                }
-
-                var area = curve
-                area.addLine(to: CGPoint(x: pts.last!.x, y: size.height))
-                area.addLine(to: CGPoint(x: pts.first!.x, y: size.height))
-                area.closeSubpath()
-
-                ctx.fill(
-                    area,
-                    with: .linearGradient(
-                        Gradient(colors: [tint.opacity(0.20), tint.opacity(0.01)]),
-                        startPoint: CGPoint(x: 0, y: topPad),
-                        endPoint: CGPoint(x: 0, y: size.height)
-                    )
+                // Missing driver samples are gaps. Never pass NaN coordinates to Core Graphics.
+                let fill = GraphicsContext.Shading.linearGradient(
+                    Gradient(colors: [tint.opacity(0.20), tint.opacity(0.01)]),
+                    startPoint: CGPoint(x: 0, y: topPad),
+                    endPoint: CGPoint(x: 0, y: size.height)
                 )
-                ctx.stroke(curve, with: .color(tint), style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
-
-                if let last = pts.last {
+                var curve = Path()
+                var firstX: CGFloat = 0
+                var previous: CGPoint?
+                for (index, value) in values.enumerated() {
+                    guard value.isFinite else {
+                        previous = nil
+                        continue
+                    }
+                    let norm = min(max((value - minVal) / span, 0), 1)
+                    let point = CGPoint(x: CGFloat(index) * stepX, y: topPad + (1 - CGFloat(norm)) * usableH)
+                    if let previous {
+                        let midX = (previous.x + point.x) / 2
+                        curve.addCurve(to: point, control1: CGPoint(x: midX, y: previous.y),
+                                      control2: CGPoint(x: midX, y: point.y))
+                    } else {
+                        firstX = point.x
+                        curve = Path()
+                        curve.move(to: point)
+                    }
+                    previous = point
+                    if index == values.count - 1 || !values[index + 1].isFinite {
+                        var area = curve
+                        area.addLine(to: CGPoint(x: point.x, y: size.height))
+                        area.addLine(to: CGPoint(x: firstX, y: size.height))
+                        area.closeSubpath()
+                        ctx.fill(area, with: fill)
+                        ctx.stroke(curve, with: .color(tint), style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                    }
+                }
+                if let last = previous {
                     let dotRect = CGRect(x: last.x - 2.5, y: last.y - 2.5, width: 5, height: 5)
                     ctx.fill(Path(ellipseIn: dotRect), with: .color(tint))
                 }
             }
             .frame(height: 112)
 
-            if let latest = values.last {
+            if let latest = values.last, latest.isFinite {
                 Text(String(format: "%.0f %@", latest, unit))
                     .font(.system(size: 10.5, weight: .semibold, design: .rounded).monospacedDigit())
                     .foregroundStyle(NVTheme.textPrimary)

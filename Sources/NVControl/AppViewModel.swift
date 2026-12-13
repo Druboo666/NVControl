@@ -168,22 +168,12 @@ final class AppViewModel {
         didSet { UserDefaults.standard.set(autoCheckUpdates, forKey: Self.autoUpdateKey) }
     }
     var isCheckingUpdates: Bool = false
+    private(set) var isInstallingUpdate = false
+    var restartForUpdate: (@MainActor @Sendable () async throws -> Void)?
     var availableUpdate: ReleaseInfo? = nil
-    private var lastUpdateResult: UpdateCheckResult?
+    private var updateStatus: ((L10n) -> String)?
+    var updateStatusMessage: String? { updateStatus?(l10n) }
     var updateBannerDismissed: Bool = false
-
-    var updateStatusMessage: String? {
-        switch lastUpdateResult {
-        case let .updateAvailable(_, release):
-            return l10n.t("发现新版本 v\(release.version)", "Update v\(release.version) is available")
-        case let .upToDate(current, _):
-            return l10n.t("已是最新版本（v\(current)）", "Up to date (v\(current))")
-        case .failed:
-            return l10n.t("检查更新失败", "Update check failed")
-        case nil:
-            return nil
-        }
-    }
 
     var currentVersionString: String {
         UpdateChecker.currentBundleVersion().description
@@ -240,6 +230,9 @@ final class AppViewModel {
     var history: [TelemetrySample] = []
 
     // Config state
+    private(set) var driver: DriverSettings?
+    private var reloadID = 0
+    private var isReloading = false
     var rawConfText: String = ""
     var rawBootArgs: String = ""
     var savedValues: [String: String] = [:]
@@ -251,11 +244,9 @@ final class AppViewModel {
     var isApplying: Bool = false
     var hasLoadedSystemDiagnostics: Bool = false
     var hasLoadedShaderCacheSize: Bool = false
-    private var bannerText: (zh: String, en: String)?
-    var bannerMessage: String? {
-        bannerText.map { l10n.t($0.zh, $0.en) }
-    }
-    private(set) var bannerIsError: Bool = false
+    private var bannerText: ((L10n) -> String)?
+    var bannerMessage: String? { bannerText?(l10n) }
+    private(set) var bannerIsError = false
 
     private var telemetryTask: Task<Void, Never>?
     private var smiTask: Task<Void, Never>?
@@ -267,8 +258,8 @@ final class AppViewModel {
     private var lastMenuBarLabel: String?
     var onMenuBarUpdate: ((String) -> Void)?
 
-    init() {
-        self.language = AppLanguage.preferred
+    init(language: AppLanguage = .preferred) {
+        self.language = language
 
         if let savedMenu = UserDefaults.standard.string(forKey: Self.menuModeKey),
            let parsedMenu = MenuBarDisplayMode(rawValue: savedMenu) {
@@ -304,6 +295,16 @@ final class AppViewModel {
     var shouldPollTelemetry: Bool {
         if isActivelyDisplayed { return true }
         return menuBarMode != .iconOnly && pollMode != .onDemand
+    }
+
+    func canEdit(_ id: String) -> Bool {
+        driver?.supportedIDs.contains(id) == true && !isApplying && !isTogglingGameMode && !isInstallingS3Kexts
+    }
+
+    func canSelect(_ preset: PerformancePreset) -> Bool {
+        preset.values.allSatisfy { id, value in
+            canEdit(id) || (value == nil && savedValues[id] == nil)
+        } && driver?.conf != nil && preset.values.keys.contains(where: canEdit)
     }
 
     var presets: [PerformancePreset] {
@@ -397,7 +398,7 @@ final class AppViewModel {
     }
 
     func checkForUpdates(manual: Bool) async {
-        guard !isCheckingUpdates else { return }
+        guard !isCheckingUpdates, !isInstallingUpdate else { return }
         isCheckingUpdates = true
         defer { isCheckingUpdates = false }
 
@@ -408,37 +409,59 @@ final class AppViewModel {
         case let .updateAvailable(_, release):
             availableUpdate = release
             updateBannerDismissed = false
-            lastUpdateResult = result
-            if manual {
-                showToast(
-                    "发现 NVControl v\(release.version.description)！点击即可下载 .dmg 安装包。",
-                    "Found NVControl v\(release.version.description)! Click to download the .dmg installer."
-                )
-            }
+            let version = release.version
+            updateStatus = { $0.t("Có bản cập nhật mới v\(version)", "Update v\(version) is available") }
         case let .upToDate(current, _):
             availableUpdate = nil
-            lastUpdateResult = result
+            updateStatus = { $0.t("Bạn đang dùng bản mới nhất (v\(current))", "Up to date (v\(current))") }
             if manual {
-                showToast(
-                    "NVControl v\(current.description) 已是最新版本。",
-                    "NVControl v\(current.description) is already up to date."
-                )
+                showToast { l10n in
+                    l10n.t("NVControl v\(current.description) đã là phiên bản mới nhất.",
+                           "NVControl v\(current.description) is already up to date.")
+                }
             }
         case let .failed(reason):
             if manual {
-                lastUpdateResult = result
-                showToast(
-                    "无法检查更新：\(reason)",
-                    "Unable to check for updates: \(reason)",
-                    isError: true
-                )
+                updateStatus = { $0.t("Không kiểm tra được cập nhật", "Update check failed") }
+                showToast(isError: true) { l10n in
+                    l10n.t("Không kiểm tra được bản cập nhật: \(reason)",
+                           "Unable to check for updates: \(reason)")
+                }
             }
         }
     }
 
-    func openUpdateDownload() {
-        guard let release = availableUpdate else { return }
-        NSWorkspace.shared.open(release.preferredDownloadURL)
+    var updateBlockedReason: String? { updateBlock?(l10n) }
+
+    private var updateBlock: ((L10n) -> String)? {
+        if hasPendingChanges {
+            return { $0.t("Hãy lưu hoặc hủy các thay đổi trước khi cập nhật.", "Apply or discard your changes before updating.") }
+        }
+        if isApplying || isInstallingS3Kexts || isUpdatingS3Pmset || isTogglingGameMode ||
+            isUpdatingMacOSSmoothness || showReviewSheet || demoProcess?.isRunning == true {
+            return { $0.t("Hãy đợi thao tác hiện tại hoàn tất rồi cập nhật.", "Finish the current task before updating.") }
+        }
+        return nil
+    }
+
+    func installUpdate() async {
+        guard !isInstallingUpdate, !isCheckingUpdates, let release = availableUpdate, let restartForUpdate else { return }
+        if let reason = updateBlock {
+            showToast(isError: true, reason)
+            return
+        }
+        dismissToast()
+        isInstallingUpdate = true
+        updateBannerDismissed = false
+        defer { isInstallingUpdate = false }
+        do {
+            try await AppUpdater.install(release, restart: restartForUpdate)
+            NSApp.terminate(nil)
+        } catch {
+            let failure = error as? AppUpdateError
+            updateStatus = { $0.updateFailure(failure) }
+            showToast(isError: true) { $0.updateFailure(failure) }
+        }
     }
 
     func openUpdateReleaseNotes() {
@@ -483,6 +506,11 @@ final class AppViewModel {
                 let (k, iokit) = await Task.detached(priority: .utility) {
                     (SystemAccess.readKernelTelemetry(), SystemAccess.readIOKitGpuTelemetry())
                 }.value
+                guard !Task.isCancelled else { return }
+                if self.isMainWindowVisible && self.selectedTab == .performance {
+                    let controls = SystemAccess.readLiveKernelControls()
+                    if controls != self.liveControls { self.liveControls = controls }
+                }
                 if self.kernel != k {
                     self.kernel = k
                 }
@@ -491,11 +519,16 @@ final class AppViewModel {
                     if self.smi != merged {
                         self.smi = merged
                     }
-                } else if iokit.available, self.smi != iokit {
+                } else if self.smi != iokit {
                     self.smi = iokit
                 }
                 if self.isMainWindowVisible {
                     self.appendHistorySample()
+                    if let driver = self.driver, await Task.detached(priority: .utility, operation: {
+                        driver.installationChanged()
+                    }).value {
+                        await self.refreshInstalledDriver()
+                    }
                 }
                 self.pushMenuBarUpdateIfNeeded()
                 let interval = self.isActivelyDisplayed
@@ -510,6 +543,7 @@ final class AppViewModel {
                 while !Task.isCancelled {
                     guard let self else { return }
                     let snap = await SystemAccess.pollSmi(smiPath: self.smiPath, gpuIndex: 0)
+                    guard !Task.isCancelled else { return }
                     if snap.source == .rusd {
                         self.rusdConsecutiveFailures = 0
                         self.latestRusdSnap = snap
@@ -519,7 +553,7 @@ final class AppViewModel {
                     } else {
                         self.rusdConsecutiveFailures += 1
                         self.latestRusdSnap = nil
-                        if snap.available, self.smi != snap {
+                        if self.smi != snap {
                             self.smi = snap
                         }
                     }
@@ -537,16 +571,8 @@ final class AppViewModel {
     }
 
     private func appendHistorySample() {
-        let sample = TelemetrySample(
-            tempC: smi.temperatureC ?? 0,
-            powerW: smi.powerW ?? 0,
-            gpuUtilPct: Double(smi.gpuUtilPct ?? 0),
-            wiredMiB: kernel.wiredMiB
-        )
-        history.append(sample)
-        if history.count > 60 {
-            history.removeFirst(history.count - 60)
-        }
+        if history.count >= 60 { history.removeFirst(history.count - 59) }
+        history.append(TelemetrySample(smi: smi, kernel: kernel))
     }
 
     func refreshDisplays() {
@@ -577,12 +603,12 @@ final class AppViewModel {
         guard displayID != 0 else { return }
         if LiveDisplayControl.applyDisplayMode(displayID: displayID, option: option) {
             refreshDisplays()
-            showToast(
-                "已立即切换到 \(option.resolutionLabel) · \(option.refreshHz) Hz（无需重启）。",
-                "Switched live to \(option.resolutionLabel) · \(option.refreshHz) Hz (no reboot)."
-            )
+            showToast { l10n in
+                l10n.t("Đã chuyển ngay sang \(option.resolutionLabel) · \(option.refreshHz) Hz (không cần reboot).",
+                       "Switched live to \(option.resolutionLabel) · \(option.refreshHz) Hz (no reboot).")
+            }
         } else {
-            showToast("无法切换此显示模式。", "Failed to switch display mode.", isError: true)
+            showToast(isError: true) { $0.t("Không thể chuyển chế độ hiển thị này.", "Failed to switch display mode.") }
         }
     }
 
@@ -594,7 +620,7 @@ final class AppViewModel {
     func resetLiveColorTone() {
         liveColorTone = LiveColorTone()
         LiveDisplayControl.resetColorTone()
-        showToast("已恢复显示器默认 ColorSync LUT。", "Restored default display ColorSync LUT.")
+        showToast { $0.t("Đã khôi phục LUT màu mặc định của màn hình.", "Restored default display ColorSync LUT.") }
     }
 
     func toggleLiveSysctl(name: String, enabled: Bool) async {
@@ -604,13 +630,13 @@ final class AppViewModel {
             try await SystemAccess.setLiveSysctl(name: name, value: enabled ? 1 : 0)
             liveControls = SystemAccess.readLiveKernelControls()
             kernel = SystemAccess.readKernelTelemetry()
-            showToast(
-                "已立即应用 \(name)=\(enabled ? 1 : 0)（无需重启）。",
-                "Applied \(name)=\(enabled ? 1 : 0) live (no reboot)."
-            )
+            showToast { l10n in
+                l10n.t("Đã áp dụng ngay \(name)=\(enabled ? 1 : 0) (không cần reboot).",
+                       "Applied \(name)=\(enabled ? 1 : 0) live (no reboot).")
+            }
         } catch let err as SystemCommandError where err == .cancelledByUser {
             liveControls = SystemAccess.readLiveKernelControls()
-            showToast("已取消实时 sysctl 更改。", "Cancelled live sysctl change.")
+            showToast { $0.t("Đã hủy thay đổi sysctl trực tiếp.", "Cancelled live sysctl change.") }
         } catch {
             liveControls = SystemAccess.readLiveKernelControls()
             showError(error, "无法更改实时内核设置", "Could not change the live kernel setting")
@@ -618,14 +644,16 @@ final class AppViewModel {
     }
 
     func setLiveZinkEnv(key: String, value: String?) async {
+        guard driver?.zinkKeys.contains(key) == true else { return }
         do {
             try await SystemAccess.setLiveZinkEnv(key: key, value: value)
             liveZink = await SystemAccess.readLiveZinkControls()
             let assignment = value.map { "\(key)=\($0)" }
-            showToast(
-                "已立即设置 \(assignment ?? "\(key)（默认）")，对新打开的 OpenGL/Zink 应用生效。",
-                "Applied \(assignment ?? "\(key) (Default)") live for newly launched OpenGL/Zink apps (no reboot)."
-            )
+            showToast { l10n in
+                let desc = assignment ?? l10n.t("\(key) (Mặc định)", "\(key) (Default)")
+                return l10n.t("Đã áp dụng ngay \(desc) cho các app OpenGL/Zink mở mới (không cần reboot).",
+                              "Applied \(desc) live for newly launched OpenGL/Zink apps (no reboot).")
+            }
         } catch {
             liveZink = await SystemAccess.readLiveZinkControls()
             showError(error, "无法更改 OpenGL/Zink 设置", "Could not change the OpenGL/Zink setting")
@@ -635,29 +663,29 @@ final class AppViewModel {
     func copyZinkEnvForLaunchers() {
         let lines = liveZink.envLines
         guard !lines.isEmpty else {
-            showToast(
-                "当前使用驱动默认设置，启动器无需添加环境变量。",
-                "No overrides set: the driver uses its own defaults, so the launcher needs no extra env."
-            )
+            showToast { l10n in
+                l10n.t("Chưa có ghi đè nào: driver đang dùng mặc định của nó, launcher không cần thêm env.",
+                       "No overrides set: the driver uses its own defaults, so the launcher needs no extra env.")
+            }
             return
         }
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(lines.joined(separator: "\n"), forType: .string)
-        showToast(
-            "已复制 \(lines.count) 项环境变量。可粘贴到 Prism、MultiMC 或 ATLauncher 的环境变量设置，也可完全退出后重新打开启动器。",
-            "Copied \(lines.count) env vars. Paste into Prism / MultiMC / ATLauncher Environment Variables (or fully quit and reopen the launcher)."
-        )
+        showToast { l10n in
+            l10n.t("Đã copy \(lines.count) biến env. Dán vào Environment Variables của Prism / MultiMC / ATLauncher (hoặc Quit hẳn launcher rồi mở lại).",
+                   "Copied \(lines.count) env vars. Paste into Prism / MultiMC / ATLauncher Environment Variables (or fully quit and reopen the launcher).")
+        }
     }
 
     func resetLiveZinkDefaults() async {
         do {
             try await SystemAccess.resetAllLiveZinkEnv()
             liveZink = await SystemAccess.readLiveZinkControls()
-            showToast(
-                "已清除全部 OpenGL/Zink 覆盖项并恢复驱动默认值。",
-                "Cleared all live OpenGL/Zink overrides back to driver defaults."
-            )
+            showToast { l10n in
+                l10n.t("Đã xóa toàn bộ ghi đè OpenGL/Zink về mặc định driver.",
+                       "Cleared all live OpenGL/Zink overrides back to driver defaults.")
+            }
         } catch {
             liveZink = await SystemAccess.readLiveZinkControls()
             showError(error, "无法恢复 OpenGL/Zink 默认值", "Could not reset the OpenGL/Zink defaults")
@@ -672,10 +700,10 @@ final class AppViewModel {
                 ("NULLMOTH_PRESENT_MAILBOX", "0")
             ])
             liveZink = await SystemAccess.readLiveZinkControls()
-            showToast(
-                "已启用 Turing / Small-BAR OpenGL 防闪烁（SKIP_FLUSH=1、ASYNC=0、MAILBOX=0）。请重新打开游戏/OpenGL 应用。",
-                "Enabled Turing / Small-BAR OpenGL anti-flicker (SKIP_FLUSH=1, ASYNC=0, MAILBOX=0). Relaunch OpenGL apps to apply."
-            )
+            showToast { l10n in
+                l10n.t("Đã bật bộ chống nháy OpenGL cho Turing / Small-BAR (SKIP_FLUSH=1, ASYNC=0, MAILBOX=0). Mở lại game/app OpenGL để áp dụng.",
+                       "Enabled Turing / Small-BAR OpenGL anti-flicker (SKIP_FLUSH=1, ASYNC=0, MAILBOX=0). Relaunch OpenGL apps to apply.")
+            }
         } catch {
             liveZink = await SystemAccess.readLiveZinkControls()
             showError(error, "无法启用 OpenGL 防闪烁", "Could not enable the OpenGL anti-flicker settings")
@@ -693,10 +721,10 @@ final class AppViewModel {
                 ("NVKZINK_PRESENT", "native")
             ])
             liveZink = await SystemAccess.readLiveZinkControls()
-            showToast(
-                "已启用 OpenGL 帧率优化（glthread=1、no_error=1、present=native）。请重新打开 Minecraft/OpenGL 应用。",
-                "Enabled OpenGL FPS boost (glthread=1, no_error=1, present=native). Relaunch Minecraft/OpenGL apps to apply."
-            )
+            showToast { l10n in
+                l10n.t("Đã bật tối ưu FPS OpenGL (glthread=1, no_error=1, present=native). Mở lại Minecraft/app OpenGL để áp dụng.",
+                       "Enabled OpenGL FPS boost (glthread=1, no_error=1, present=native). Relaunch Minecraft/OpenGL apps to apply.")
+            }
         } catch {
             liveZink = await SystemAccess.readLiveZinkControls()
             showError(error, "无法启用 OpenGL 帧率优化", "Could not enable the OpenGL FPS settings")
@@ -710,10 +738,10 @@ final class AppViewModel {
         do {
             try await SystemAccess.applySafeS3Pmset()
             s3Status = await SystemAccess.readS3SleepStatus(bootArgs: rawBootArgs)
-            showToast(
-                "已优化 S3 睡眠的 pmset 设置（hibernatemode=0、standby=0、autopoweroff=0、powernap=0）。",
-                "Optimized pmset for S3 Sleep (hibernatemode=0, standby=0, autopoweroff=0, powernap=0)."
-            )
+            showToast { l10n in
+                l10n.t("Đã tối ưu pmset cho Sleep S3 (hibernatemode=0, standby=0, autopoweroff=0, powernap=0).",
+                       "Optimized pmset for S3 Sleep (hibernatemode=0, standby=0, autopoweroff=0, powernap=0).")
+            }
         } catch {
             showError(error, "无法优化 S3 睡眠设置", "Could not optimize S3 sleep settings")
         }
@@ -726,10 +754,10 @@ final class AppViewModel {
         do {
             try await SystemAccess.restoreDefaultPmset()
             s3Status = await SystemAccess.readS3SleepStatus(bootArgs: rawBootArgs)
-            showToast(
-                "已恢复 macOS 默认电源设置（hibernatemode=3、standby=1、autopoweroff=1）。",
-                "Restored macOS default pmset (hibernatemode=3, standby=1, autopoweroff=1)."
-            )
+            showToast { l10n in
+                l10n.t("Đã khôi phục pmset về mặc định macOS (hibernatemode=3, standby=1, autopoweroff=1).",
+                       "Restored macOS default pmset (hibernatemode=3, standby=1, autopoweroff=1).")
+            }
         } catch {
             showError(error, "无法恢复默认电源设置", "Could not restore default power settings")
         }
@@ -742,10 +770,10 @@ final class AppViewModel {
         do {
             try await SystemAccess.applyMacOSUISmoothness()
             macOSSmoothness = SystemAccess.readMacOSUISmoothnessStatus()
-            showToast(
-                "已应用 macOS 界面流畅度设置，并重新启动 Dock 和访达。",
-                "Applied macOS UI smoothness tweaks (Dock, Finder, window animations & QuickLook) and restarted Dock/Finder."
-            )
+            showToast { l10n in
+                l10n.t("Đã tối ưu độ mượt giao diện macOS (Dock, Finder, hiệu ứng cửa sổ & QuickLook) và khởi động lại Dock/Finder.",
+                       "Applied macOS UI smoothness tweaks (Dock, Finder, window animations & QuickLook) and restarted Dock/Finder.")
+            }
         } catch {
             showError(error, "无法应用 macOS 界面流畅度设置", "Could not apply macOS UI smoothness settings")
         }
@@ -758,17 +786,17 @@ final class AppViewModel {
         do {
             try await SystemAccess.restoreMacOSUIDefaults()
             macOSSmoothness = SystemAccess.readMacOSUISmoothnessStatus()
-            showToast(
-                "已将 Dock、访达和窗口动画恢复为 macOS 默认设置。",
-                "Restored Dock, Finder, and window animations to macOS defaults."
-            )
+            showToast { l10n in
+                l10n.t("Đã khôi phục hiệu ứng Dock, Finder và cửa sổ về mặc định macOS.",
+                       "Restored Dock, Finder, and window animations to macOS defaults.")
+            }
         } catch {
             showError(error, "无法恢复 macOS 默认界面设置", "Could not restore the default macOS UI settings")
         }
     }
 
     func installMatchingS3Kexts() async {
-        guard !isInstallingS3Kexts else { return }
+        guard !isInstallingS3Kexts, driver?.bootArgs != nil, !hasPendingChanges else { return }
         s3InstallTask?.cancel()
         s3InstallError = nil
         isInstallingS3Kexts = true
@@ -799,20 +827,20 @@ final class AppViewModel {
                 )
                 await self.reloadConfigAndSystem()
                 if result.alreadyPatched && !result.bootArgAdded {
-                    self.showToast(
-                        "已安装 S3 Kext（\(result.releaseTag)），nvrms3fix 已开启。",
-                        "S3 kexts (\(result.releaseTag)) are already installed and nvrms3fix is active."
-                    )
+                    self.showToast { l10n in
+                        l10n.t("Bộ kext S3 (\(result.releaseTag)) đã được cài sẵn và nvrms3fix đã bật.",
+                               "S3 kexts (\(result.releaseTag)) are already installed and nvrms3fix is active.")
+                    }
                 } else {
-                    let argNoteZH = result.bootArgAdded ? "，并启用了 nvrms3fix=1" : ""
+                    let argNoteVi = result.bootArgAdded ? " và tự bật nvrms3fix=1" : ""
                     let argNoteEn = result.bootArgAdded ? " and enabled nvrms3fix=1" : ""
-                    self.showToast(
-                        "已将 NVRM.kext 和 NVRMFB.kext（\(result.releaseTag)）装入 AuxKC\(argNoteZH)。重启后启用 S3 唤醒恢复。",
-                        "Installed NVRM.kext + NVRMFB.kext (\(result.releaseTag)) into AuxKC\(argNoteEn). Reboot to activate S3 wake recovery."
-                    )
+                    self.showToast { l10n in
+                        l10n.t("Đã cài xong NVRM.kext + NVRMFB.kext (\(result.releaseTag)) vào AuxKC\(argNoteVi). Khởi động lại máy để kích hoạt Sleep S3.",
+                               "Installed NVRM.kext + NVRMFB.kext (\(result.releaseTag)) into AuxKC\(argNoteEn). Reboot to activate S3 wake recovery.")
+                    }
                 }
             } catch is CancellationError {
-                self.showToast("已取消下载和安装 S3 Kext。", "Cancelled S3 kext download/installation.")
+                self.showToast { $0.t("Đã hủy tải/cài Kext S3.", "Cancelled S3 kext download/installation.") }
             } catch {
                 self.s3InstallError = error
                 self.showError(error, "无法安装 S3 Kext", "Could not install the S3 kexts")
@@ -831,38 +859,65 @@ final class AppViewModel {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(detail, forType: .string)
-        showToast("已复制错误详情。", "Copied error details.")
+        showToast { $0.t("Đã copy chi tiết lỗi.", "Copied error details.") }
     }
 
     func setNullMothGameModeEnabled(_ enabled: Bool) async {
-        guard !isTogglingGameMode else { return }
+        guard canEdit("game-priority"), canEdit("game-lower-bg"), !hasPendingChanges else { return }
         isTogglingGameMode = true
         defer { isTogglingGameMode = false }
         do {
+            guard (try? String(contentsOfFile: DriverCatalog.confPath, encoding: .utf8)) == rawConfText else {
+                await reloadConfigAndSystem()
+                showToast(isError: true) { $0.configChanged }
+                return
+            }
             try await SystemAccess.setNullMothGameModeEnabled(enabled, currentConfText: rawConfText)
             await reloadConfigAndSystem()
-            showToast(
+            let expected: String? = enabled ? nil : "0"
+            guard driver?.conf != nil, gameModeStatus.daemonLoaded == enabled, (enabled || !gameModeStatus.indicatorLoaded),
+                  savedValues["game-priority"] == expected, savedValues["game-lower-bg"] == expected else {
+                showToast(isError: true) { $0.notVerified }
+                return
+            }
+            showToast { l10n in
                 enabled
-                    ? "已重新启用 NullMoth 游戏模式的后台服务和指示器，并恢复 nvrm610.conf 中的默认 GPU 优先级。"
-                    : "已关闭 NullMoth 游戏模式的后台服务和指示器，恢复进程优先级，并设置 NVMTL_GAME_GPU_PRIORITY=0 / NVMTL_GAME_LOWER_BACKGROUND=0。",
-                enabled
-                    ? "Enabled NullMoth Game Mode (daemon + indicator) and restored default GPU priority in nvrm610.conf."
-                    : "Disabled NullMoth Game Mode (stopped daemon + indicator, restored processes, and set NVMTL_GAME_GPU_PRIORITY=0 / NVMTL_GAME_LOWER_BACKGROUND=0)."
-            )
+                    ? l10n.t("Đã bật lại NullMoth Game Mode (daemon + indicator) và khôi phục mặc định GPU priority trong nvrm610.conf.",
+                             "Enabled NullMoth Game Mode (daemon + indicator) and restored default GPU priority in nvrm610.conf.")
+                    : l10n.t("Đã tắt hoàn toàn NullMoth Game Mode (dừng daemon + indicator, khôi phục process và đặt NVMTL_GAME_GPU_PRIORITY=0 / NVMTL_GAME_LOWER_BACKGROUND=0).",
+                             "Disabled NullMoth Game Mode (stopped daemon + indicator, restored processes, and set NVMTL_GAME_GPU_PRIORITY=0 / NVMTL_GAME_LOWER_BACKGROUND=0).")
+            }
         } catch let err as SystemCommandError where err == .cancelledByUser {
             gameModeStatus = await SystemAccess.readNullMothGameModeStatus()
-            showToast("已取消更改 NullMoth 游戏模式。", "Cancelled NullMoth Game Mode change.")
+            showToast { $0.t("Đã hủy thay đổi NullMoth Game Mode.", "Cancelled NullMoth Game Mode change.") }
         } catch {
-            gameModeStatus = await SystemAccess.readNullMothGameModeStatus()
+            await reloadConfigAndSystem(keepEdits: true)
             showError(error, "无法更改 NullMoth 游戏模式", "Could not change NullMoth Game Mode")
         }
     }
 
-    func reloadConfigAndSystem() async {
+    func refreshInstalledDriver() async {
+        guard driver != nil, !isReloading, !isApplying, !isTogglingGameMode, !isInstallingS3Kexts,
+              !showReviewSheet else { return }
+        await reloadConfigAndSystem(keepEdits: true)
+    }
+
+    func reloadConfigAndSystem(keepEdits: Bool = false) async {
+        reloadID += 1
+        let request = reloadID
+        isReloading = true
+        defer { if request == reloadID { isReloading = false } }
+        if driver != nil {
+            gpuInfo = SystemAccess.readGpuHardwareInfo()
+            let path = SystemAccess.locateSmiBinary()
+            if smiPath != path {
+                smiPath = path
+                updatePollingActivity()
+            }
+        }
         // Defer heavy System-tab binary SHA-256 hashing, backup scanning, and shader cache traversal
         // until the user actually visits the Performance or System tabs.
-        async let confTask: String = Task.detached(priority: .utility) { SystemAccess.readConfText() }.value
-        async let bootTask = SystemAccess.readBootArgs()
+        async let settingsTask = DriverSettings.read(gpu: gpuInfo)
         async let kextsTask = SystemAccess.readLoadedKexts()
         async let zinkTask = SystemAccess.readLiveZinkControls()
         async let gameModeTask = SystemAccess.readNullMothGameModeStatus()
@@ -871,14 +926,23 @@ final class AppViewModel {
             SystemAccess.readZinkDriverDefaults()
         }.value
 
-        let (confText, bootArgs, kexts, zinkState, gmState, s3State, zDefaults) = await (confTask, bootTask, kextsTask, zinkTask, gameModeTask, s3Task, zinkDefaultsTask)
+        let (snapshot, kexts, zinkState, gmState, s3State, zDefaults) = await (settingsTask, kextsTask, zinkTask, gameModeTask, s3Task, zinkDefaultsTask)
 
-        rawConfText = confText
-        rawBootArgs = bootArgs
-        savedValues = ConfigEngine.readAllValues(confText: rawConfText, bootArgs: rawBootArgs)
+        guard request == reloadID else { return }
+        let edits = keepEdits ? pendingChanges : []
+        driver = snapshot
+        rawConfText = snapshot.conf ?? ""
+        rawBootArgs = snapshot.bootArgs ?? ""
+        savedValues = snapshot.overrides
         draftValues = [:]
         for desc in DriverCatalog.all {
             draftValues.updateValue(savedValues[desc.id], forKey: desc.id)
+        }
+        if edits.contains(where: { !snapshot.supportedIDs.contains($0.id) }) {
+            showToast(isError: true) { $0.configChanged }
+        }
+        for edit in edits where snapshot.supportedIDs.contains(edit.id) {
+            draftValues.updateValue(edit.newValue, forKey: edit.id)
         }
         rebuildPlanCache()
 
@@ -926,19 +990,18 @@ final class AppViewModel {
                 try SMAppService.mainApp.unregister()
             }
             launchAtLoginEnabled = (SMAppService.mainApp.status == .enabled)
-            showToast(
-                launchAtLoginEnabled
-                    ? "已启用登录 macOS 时自动启动 NVControl。"
-                    : "已关闭登录 macOS 时自动启动 NVControl。",
-                launchAtLoginEnabled ? "Enabled Launch at Login." : "Disabled Launch at Login."
-            )
+            let didEnable = launchAtLoginEnabled
+            showToast { l10n in
+                didEnable
+                    ? l10n.t("Đã bật tự khởi động NVControl cùng macOS.", "Enabled Launch at Login.")
+                    : l10n.t("Đã tắt tự khởi động NVControl cùng macOS.", "Disabled Launch at Login.")
+            }
         } catch {
             launchAtLoginEnabled = (SMAppService.mainApp.status == .enabled)
-            showToast(
-                "启用登录时启动前，请先将 NVControl 安装到 /Applications（\(error.localizedDescription)）。",
-                "Install NVControl to /Applications before enabling Launch at Login (\(error.localizedDescription)).",
-                isError: true
-            )
+            showToast(isError: true) { l10n in
+                l10n.t("Cần cài NVControl vào /Applications trước khi bật tự khởi động (\(error.localizedDescription)).",
+                       "Install NVControl to /Applications before enabling Launch at Login (\(error.localizedDescription)).")
+            }
         }
     }
 
@@ -947,11 +1010,9 @@ final class AppViewModel {
         defer { isApplying = false }
         do {
             try await SystemAccess.installBundleToApplications(bundlePath: Bundle.main.bundlePath)
-            showToast(
-                "已将 NVControl 安装到 /Applications/NVControl.app！", "Installed NVControl to /Applications/NVControl.app!"
-            )
+            showToast { $0.t("Đã cài NVControl vào /Applications/NVControl.app!", "Installed NVControl to /Applications/NVControl.app!") }
         } catch let err as SystemCommandError where err == .cancelledByUser {
-            showToast("已取消安装到 /Applications。", "Cancelled installing to /Applications.")
+            showToast { $0.t("Đã hủy cài vào /Applications.", "Cancelled installing to /Applications.") }
         } catch {
             showError(error, "无法将 NVControl 安装到 /Applications", "Could not install NVControl to /Applications")
         }
@@ -966,7 +1027,14 @@ final class AppViewModel {
         return savedValues[id]
     }
 
+    func configuredDraft(for id: String) -> String? {
+        let draft = value(for: id)
+        if draft == savedValues[id] { return driver?.configured[id] }
+        return draft ?? driver?.inherited[id]
+    }
+
     func setValue(_ newValue: String?, for id: String) {
+        guard canEdit(id) else { return }
         draftValues.updateValue(newValue, forKey: id)
         rebuildPlanCache()
     }
@@ -976,22 +1044,22 @@ final class AppViewModel {
             draftValues.updateValue(savedValues[desc.id], forKey: desc.id)
         }
         rebuildPlanCache()
-        showToast("已放弃未保存的更改。", "Discarded unsaved edits.")
+        showToast { $0.t("Đã hủy các thay đổi chưa lưu.", "Discarded unsaved edits.") }
     }
 
     func applyPreset(_ preset: PerformancePreset) {
-        let zhName = L10n(lang: .zh).presetName(preset)
-        let enName = L10n(lang: .en).presetName(preset)
+        guard canSelect(preset) else { return }
         if preset.id != "safe-stock", matchesPreset(preset) {
             // Clicking an already-active preset toggles it OFF cleanly back to default overrides.
             for id in preset.values.keys {
                 draftValues.updateValue(nil, forKey: id)
             }
             rebuildPlanCache()
-            showToast(
-                "已关闭配置“\(zhName)”（恢复默认）。点击“应用”保存。",
-                "Turned off preset \"\(enName)\" (reverted to defaults). Click Apply to save."
-            )
+            showToast { l10n in
+                let pname = l10n.presetName(preset)
+                return l10n.t("Đã tắt cấu hình \"\(pname)\" (về mặc định). Bấm Áp dụng để lưu.",
+                              "Turned off preset \"\(pname)\" (reverted to defaults). Click Apply to save.")
+            }
             return
         }
 
@@ -999,14 +1067,16 @@ final class AppViewModel {
             draftValues.updateValue(val, forKey: id)
         }
         rebuildPlanCache()
-        showToast(
-            "已选择配置“\(zhName)”。点击“应用”保存。", "Staged preset \"\(enName)\". Click Apply to save."
-        )
+        showToast { l10n in
+            let pname = l10n.presetName(preset)
+            return l10n.t("Đã chọn cấu hình \"\(pname)\". Bấm Áp dụng để lưu.", "Staged preset \"\(pname)\". Click Apply to save.")
+        }
     }
 
     func matchesPreset(_ preset: PerformancePreset) -> Bool {
+        guard driver?.conf != nil, preset.values.keys.contains(where: { driver?.supportedIDs.contains($0) == true }) else { return false }
         for (id, expected) in preset.values {
-            if value(for: id) != expected {
+            if value(for: id) != expected || (expected != nil && configuredDraft(for: id) != expected) {
                 return false
             }
         }
@@ -1016,6 +1086,7 @@ final class AppViewModel {
     // MARK: - Privileged Operations
 
     func commitPendingChanges() async {
+        guard let driver, !isApplying, !isInstallingS3Kexts, !isTogglingGameMode else { return }
         do {
             let plan = try ConfigEngine.buildPlan(
                 desiredValues: draftValues,
@@ -1028,25 +1099,32 @@ final class AppViewModel {
             }
             isApplying = true
             defer { isApplying = false }
+            let fresh = await DriverSettings.read(gpu: gpuInfo)
+            guard driver.stillMatches(fresh, for: plan) else {
+                showReviewSheet = false
+                await reloadConfigAndSystem(keepEdits: true)
+                showToast(isError: true) { $0.configChanged }
+                return
+            }
             try await SystemAccess.applyPlan(plan)
             showReviewSheet = false
             await reloadConfigAndSystem()
+            guard self.driver?.verifies(plan) == true else {
+                showToast(isError: true) { $0.notVerified }
+                return
+            }
             if plan.needsReboot {
-                showToast(
-                    "已保存！请重启 macOS 以启用新的 boot-args。", "Saved! Reboot macOS to activate updated boot-args."
-                )
+                showToast { $0.t("Đã lưu! Hãy khởi động lại macOS để áp dụng boot-args mới.", "Saved! Reboot macOS to activate updated boot-args.") }
             } else if plan.needsRelogin {
-                showToast(
-                    "已保存！请重新打开应用（WindowServer 相关项需重新登录）。", "Saved! Relaunch apps (or log out for WindowServer)."
-                )
+                showToast { $0.t("Đã lưu! Mở lại ứng dụng (hoặc đăng xuất lại cho WindowServer).", "Saved! Relaunch apps (or log out for WindowServer).") }
             } else {
-                showToast(
-                    "已保存！重新打开应用即可使用新配置。", "Saved! Relaunch apps to use updated settings."
-                )
+                showToast { $0.t("Đã lưu! Mở lại ứng dụng để dùng cấu hình mới.", "Saved! Relaunch apps to use updated settings.") }
             }
         } catch let err as SystemCommandError where err == .cancelledByUser {
-            showToast("已取消授权 — 未写入任何更改。", "Authorization cancelled — no changes written.")
+            showToast { $0.t("Đã hủy xác thực — chưa ghi thay đổi nào.", "Authorization cancelled — no changes written.") }
         } catch {
+            showReviewSheet = false
+            await reloadConfigAndSystem(keepEdits: true)
             showError(error, "无法保存配置", "Could not save the configuration")
         }
     }
@@ -1057,9 +1135,9 @@ final class AppViewModel {
         do {
             try await SystemAccess.clearShaderCaches()
             shaderCacheBytes = await Task.detached(priority: .utility) { SystemAccess.computeShaderCacheBytes() }.value
-            showToast("已清理着色器缓存。", "Cleared shader caches.")
+            showToast { $0.t("Đã dọn sạch bộ nhớ đệm Shader Cache.", "Cleared shader caches.") }
         } catch let err as SystemCommandError where err == .cancelledByUser {
-            showToast("已取消清理着色器缓存。", "Cancelled clearing shader cache.")
+            showToast { $0.t("Đã hủy dọn Shader Cache.", "Cancelled clearing shader cache.") }
         } catch {
             showError(error, "无法清理着色器缓存", "Could not clear the shader caches")
         }
@@ -1072,11 +1150,9 @@ final class AppViewModel {
         do {
             try await SystemAccess.runRollbackScript(at: script)
             await reloadConfigAndSystem()
-            showToast(
-                "已恢复备份“\(entry.name)”。如回滚了 Kext，请重启。", "Restored backup \"\(entry.name)\". Reboot if kext was rolled back."
-            )
+            showToast { $0.t("Đã khôi phục bản sao lưu \"\(entry.name)\". Khởi động lại nếu có khôi phục kext.", "Restored backup \"\(entry.name)\". Reboot if kext was rolled back.") }
         } catch let err as SystemCommandError where err == .cancelledByUser {
-            showToast("已取消回滚。", "Rollback cancelled.")
+            showToast { $0.t("Đã hủy khôi phục.", "Rollback cancelled.") }
         } catch {
             showError(error, "无法恢复备份", "Could not restore the backup")
         }
@@ -1088,13 +1164,10 @@ final class AppViewModel {
             let panel = NSSavePanel()
             panel.allowedContentTypes = [.json]
             panel.nameFieldStringValue = "nvcontrol-profile.json"
-            panel.title = l10n.t("导出 NVControl 配置方案", "Export NVControl Profile")
-            panel.prompt = l10n.t("导出", "Export")
+            panel.title = l10n.t("Xuất hồ sơ cấu hình NVControl", "Export NVControl Profile")
             if panel.runModal() == .OK, let url = panel.url {
                 try data.write(to: url, options: .atomic)
-                showToast(
-                    "已将配置方案导出到 \(url.lastPathComponent)。", "Exported profile to \(url.lastPathComponent)."
-                )
+                showToast { $0.t("Đã xuất hồ sơ cấu hình ra \(url.lastPathComponent).", "Exported profile to \(url.lastPathComponent).") }
             }
         } catch {
             showError(error, "无法导出配置方案", "Could not export the profile")
@@ -1106,20 +1179,24 @@ final class AppViewModel {
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        panel.title = l10n.t("导入 NVControl 配置方案（.json）", "Import NVControl Profile (.json)")
-        panel.prompt = l10n.t("导入", "Import")
+        panel.title = l10n.t("Nhập hồ sơ cấu hình NVControl (.json)", "Import NVControl Profile (.json)")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let data = try Data(contentsOf: url)
             let imported = try ConfigEngine.importProfileJSON(data)
+            let plan = try ConfigEngine.buildPlan(desiredValues: imported, currentConfText: rawConfText, currentBootArgs: rawBootArgs)
+            guard driver?.permits(plan) == true else {
+                showToast(isError: true) { $0.unavailable }
+                return
+            }
             draftValues = imported
             rebuildPlanCache()
-            showToast(
-                "已载入 \(url.lastPathComponent) 的配置。请检查底部栏并点击“应用”保存。",
-                "Staged profile from \(url.lastPathComponent). Review and click Apply to save."
-            )
+            showToast { l10n in
+                l10n.t("Đã nạp hồ sơ từ \(url.lastPathComponent). Kiểm tra thanh dưới và bấm Áp dụng để lưu.",
+                       "Staged profile from \(url.lastPathComponent). Review and click Apply to save.")
+            }
         } catch {
-            showError(error, "无法导入配置方案", "Could not import the profile")
+            showToast(isError: true) { $0.t("Hồ sơ không hợp lệ: \($0.errorDetail(error))", "Invalid profile: \($0.errorDetail(error))") }
         }
     }
 
@@ -1137,14 +1214,11 @@ final class AppViewModel {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.plainText]
         panel.nameFieldStringValue = "nvcontrol-diagnostics.txt"
-        panel.title = l10n.t("导出脱敏诊断报告", "Export Sanitized Diagnostics Report")
-        panel.prompt = l10n.t("导出", "Export")
+        panel.title = l10n.t("Xuất báo cáo chẩn đoán sạch", "Export Sanitized Diagnostics Report")
         if panel.runModal() == .OK, let url = panel.url {
             do {
                 try report.write(to: url, atomically: true, encoding: .utf8)
-                showToast(
-                    "已将脱敏诊断报告导出到 \(url.lastPathComponent)。", "Exported sanitized report to \(url.lastPathComponent)."
-                )
+                showToast { $0.t("Đã xuất báo cáo sạch ra \(url.lastPathComponent).", "Exported sanitized report to \(url.lastPathComponent).") }
             } catch {
                 showError(error, "无法导出诊断报告", "Could not export the diagnostics report")
             }
@@ -1153,8 +1227,7 @@ final class AppViewModel {
 
     func pickExecutableNameFromAppBundle() -> String? {
         let panel = NSOpenPanel()
-        panel.title = l10n.t("选择应用（.app）", "Choose an Application (.app)")
-        panel.prompt = l10n.t("选择", "Choose")
+        panel.title = l10n.t("Chọn ứng dụng (.app)", "Choose an Application (.app)")
         panel.allowedContentTypes = [.applicationBundle]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
@@ -1190,7 +1263,7 @@ final class AppViewModel {
     }
 
     func openGPUDemo(mode: GPUDemoMode) {
-        // Launch Port Atrium RTX / DLSS 4 showcase in an isolated child process so closing it
+        // Launch Port Horizon RTX / DLSS 4 showcase in an isolated child process so closing it
         // immediately releases 100% of NGX DLSS + BVH + VRAM + worker threads back to macOS!
         if let running = demoProcess, running.isRunning {
             if demoProcessMode == mode {
@@ -1233,8 +1306,9 @@ final class AppViewModel {
         demoProcessMode = nil
     }
 
-    func showToast(_ zh: String, _ en: String, isError: Bool = false) {
-        bannerText = (zh, en)
+    // Resolve visible messages against the selected language, even after a live switch.
+    func showToast(isError: Bool = false, _ message: @escaping (L10n) -> String) {
+        bannerText = message
         bannerIsError = isError
     }
 
@@ -1243,11 +1317,13 @@ final class AppViewModel {
     }
 
     private func showError(_ error: Error, _ zh: String, _ en: String) {
-        showToast(
-            "\(zh)：\(L10n(lang: .zh).errorDetail(error))",
-            "\(en): \(error.localizedDescription)",
-            isError: true
-        )
+        showToast(isError: true) { l in
+            switch l.lang {
+            case .zh: return "\(zh)：\(l.errorDetail(error))"
+            case .en: return "\(en): \(error.localizedDescription)"
+            default: return l.errorDetail(error)
+            }
+        }
     }
 }
 

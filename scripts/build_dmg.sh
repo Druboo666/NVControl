@@ -204,7 +204,7 @@ SWIFT
 
 echo "[2/4] Staging NVControl.app + /Applications symlink..."
 mkdir -p "$STAGE/.background"
-ditto --norsrc --noextattr "$APP" "$STAGE/NVControl.app"
+ditto --norsrc --noextattr --noacl "$APP" "$STAGE/NVControl.app"
 xattr -cr "$STAGE/NVControl.app"
 codesign --verify --deep --strict "$STAGE/NVControl.app"
 ln -s /Applications "$STAGE/Applications"
@@ -228,6 +228,7 @@ if ATTACH_OUT="$(hdiutil attach -readwrite -noverify -noautoopen "$RW_DMG" 2>/de
 fi
 
 if [ -n "$MOUNT_DIR" ] && [ -d "$MOUNT_DIR" ]; then
+  VOLUME_NAME="$(basename "$MOUNT_DIR")"
   if command -v SetFile >/dev/null 2>&1; then
     SetFile -a C "$MOUNT_DIR" 2>/dev/null || true
     SetFile -a V "$MOUNT_DIR/.background" 2>/dev/null || true
@@ -235,7 +236,7 @@ if [ -n "$MOUNT_DIR" ] && [ -d "$MOUNT_DIR" ]; then
   # Best-effort Finder layout styling (gracefully skips if running headless/sandboxed)
   osascript <<OSA 2>/dev/null || true
 tell application "Finder"
-    tell disk "NVControl"
+    tell disk "$VOLUME_NAME"
         open
         set current view of container window to icon view
         set toolbar visible of container window to false
@@ -262,11 +263,14 @@ OSA
 fi
 
 hdiutil convert "$RW_DMG" -format UDZO -imagekey zlib-level=9 -o "$OUT_DMG" >/dev/null
-rm -rf "$STAGE" "$RW_DMG" "$BG_PNG"
 
 echo "[4/4] Verifying DMG & building companion ZIP..."
 hdiutil verify "$OUT_DMG" >/dev/null
-ditto -c -k --sequesterRsrc --keepParent "$APP" "$OUT_ZIP"
+xattr -cr "$STAGE/NVControl.app"
+codesign --verify --deep --strict "$STAGE/NVControl.app"
+ditto -c -k --sequesterRsrc --norsrc --noextattr --noacl \
+  --keepParent "$STAGE/NVControl.app" "$OUT_ZIP"
+rm -rf "$STAGE" "$RW_DMG" "$BG_PNG"
 
 shasum -a 256 "$OUT_DMG" "$OUT_ZIP"
 ls -lh "$OUT_DMG" "$OUT_ZIP"

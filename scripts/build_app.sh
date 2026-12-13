@@ -399,6 +399,9 @@ cat > "$SIGN_APP/Contents/Info.plist" <<'PLIST'
     <array>
         <string>zh-Hans</string>
         <string>en</string>
+        <string>vi</string>
+        <string>bn</string>
+        <string>ru</string>
     </array>
     <key>CFBundleExecutable</key>
     <string>NVControl</string>
@@ -415,9 +418,9 @@ cat > "$SIGN_APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.0.5</string>
+    <string>2.1.0</string>
     <key>CFBundleVersion</key>
-    <string>20</string>
+    <string>21</string>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
     <key>LSUIElement</key>
@@ -441,4 +444,5 @@ rm -rf "$APP"
 mkdir -p "$DIST"
 ditto --norsrc --noextattr "$SIGN_APP" "$APP"
 xattr -cr "$APP" 2>/dev/null || true
+codesign --verify --deep --strict "$APP"
 echo "DONE: $APP"

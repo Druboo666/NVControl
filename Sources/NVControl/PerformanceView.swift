@@ -5,190 +5,306 @@ struct PerformanceView: View {
     @Bindable var viewModel: AppViewModel
     private var l: L10n { viewModel.l10n }
 
+    @FocusState private var searching: Bool
+    @AppStorage("NVControl.performance.advanced") private var advanced = false
+
+    var body: some View {
+        let search = SettingsSearch(viewModel.performanceSearchText)
+        VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                if search.isEmpty {
+                    Picker(l.t("Mức tùy chỉnh", "Settings level"), selection: $advanced) {
+                        Text(l.t("Cơ bản", "Basic")).tag(false)
+                        Text(l.t("Nâng cao", "Advanced")).tag(true)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 198)
+                } else {
+                    Text(l.t("Kết quả tìm kiếm", "Search results"))
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(width: 198, alignment: .leading)
+                }
+                searchField
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 14)
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    if !search.isEmpty {
+                        searchResults(search)
+                    } else if advanced {
+                        advancedSettings
+                    } else {
+                        basicSettings
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.bottom, viewModel.hasPendingChanges ? 84 : 24)
+            }
+            .id(search.isEmpty ? (advanced ? "advanced" : "basic") : "results")
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12))
+                .foregroundStyle(NVTheme.textTertiary)
+            TextField(
+                l.t("Tìm mọi tùy chọn, ví dụ FPS, độ trễ, DLSS", "Search all settings, e.g. FPS, latency, DLSS"),
+                text: $viewModel.performanceSearchText
+            )
+            .textFieldStyle(.plain)
+            .focused($searching)
+            .font(.system(size: 12.5))
+            if !viewModel.performanceSearchText.isEmpty {
+                Button {
+                    viewModel.performanceSearchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(NVTheme.textTertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(l.t("Xóa tìm kiếm", "Clear search"))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(NVTheme.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .strokeBorder(NVTheme.hairline, lineWidth: 1))
+        .background {
+            Button("") { searching = true }
+                .keyboardShortcut("f", modifiers: .command)
+                .accessibilityHidden(true)
+                .hidden()
+        }
+    }
+
+    @ViewBuilder
+    private var basicSettings: some View {
+        PerformancePresetsView(viewModel: viewModel)
+        HStack(spacing: 12) {
+            shortcut(.programs, l.t("Giới hạn FPS theo ứng dụng", "Set frame limits per app"))
+            shortcut(.display, l.t("Tần số quét, HDR và màu sắc", "Refresh rate, HDR and color"))
+        }
+        ProGroupCard(title: l.t("Tùy chọn khi chơi game", "Game settings"), icon: "gamecontroller") {
+            settingsList(descriptors(["app-profiles", "game-priority", "game-lower-bg"]))
+        }
+        Text(l.t("Giữ Mặc định nếu bạn chưa chắc nên chọn gì. Mở Nâng cao để chỉnh DLSS, bộ nhớ và các tùy chọn hệ thống.",
+                 "Leave these on Auto if you're unsure. Open Advanced for DLSS, memory and system settings."))
+            .font(.callout)
+            .foregroundStyle(NVTheme.textSecondary)
+    }
+
+    private func shortcut(_ tab: SidebarTab, _ title: String) -> some View {
+        Button {
+            viewModel.performanceSearchText = ""
+            viewModel.selectedTab = tab
+        } label: {
+            ProCard(padding: 13) {
+                HStack(spacing: 9) {
+                    Image(systemName: tab.icon).foregroundStyle(NVTheme.accent)
+                    Text(title).font(.system(size: 12.5, weight: .medium))
+                    Spacer()
+                    Image(systemName: "chevron.right").foregroundStyle(NVTheme.textSecondary)
+                }
+                .foregroundStyle(NVTheme.textPrimary)
+                .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(l.t("Mở mục \(l.tabTitle(tab))", "Opens \(l.tabTitle(tab))"))
+    }
+
+    @ViewBuilder
+    private func searchResults(_ search: SettingsSearch) -> some View {
+        let vi = L10n(lang: .vi)
+        let matches = DriverCatalog.all.filter { d in
+            search.matches([d.id, d.key, d.title, d.subtitle, d.archNote ?? "",
+                            vi.settingTitle(d), vi.settingSubtitle(d), vi.settingArchNote(d) ?? "",
+                            l.settingTitle(d), l.settingSubtitle(d), l.settingArchNote(d) ?? ""].joined(separator: " "))
+        }
+        let settings = matches.filter {
+            $0.group == .kernel || ($0.group == .performance && $0.id != "fps-limit" && $0.id != "card")
+        }
+        let display = matches.contains { $0.group == .display }
+        let programs = matches.contains { $0.group == .video || $0.id == "fps-limit" || $0.id == "card" }
+        let presets = viewModel.presets.contains {
+            search.matches("preset 预设 快速配置 cấu hình nhanh профиль пресет \($0.name) \(vi.presetName($0)) \(l.presetName($0))")
+        }
+        let cache = search.matches("清除着色器缓存 清理缓存 очистить кэш шейдеров clear shader cache dọn bộ nhớ đệm shader SPIR-V AIR")
+        let zink = viewModel.driver?.zinkKeys.isEmpty == false && search.matches("OpenGL Zink 防闪烁 闪屏 мерцание chống nháy Turing flicker OBS NVKZINK_ASYNC_PRESENT NULLMOTH_PRESENT_MAILBOX NVKZINK_SKIP_FLUSH_EVERY NVKZINK_GLTHREAD NVKZINK_NO_ERROR NVKZINK_PRESENT NVKZINK_OBS_COMPAT")
+        let kernel = viewModel.liveControls != LiveKernelControls() &&
+            search.matches("live kernel 实时内核 ядро trực tiếp VSync debug.nvrm_tgp_enable debug.nvaccel_iop_flip debug.nvrmfb_flip_interval debug.nvaccel_iop_async debug.nvaccel_surface_gpu_on debug.nvrmfb_vram_prezero")
+        let gm = viewModel.gameModeStatus
+        let game = (gm.serviceInstalled || gm.daemonPlistExists || gm.indicatorPlistExists) &&
+            search.matches("NullMoth Game Mode 游戏模式 игровой режим chế độ chơi game")
+        let sleep = search.matches("Sleep S3 wake 睡眠 唤醒 сон пробуждение ngủ đánh thức màn hình")
+        let smooth = search.matches("macOS smoothness boost 界面流畅度 窗口动画 плавность анимации Dock Finder cửa sổ độ mượt hiệu ứng windows animations")
+
+        if presets { PerformancePresetsView(viewModel: viewModel) }
+        if programs { shortcut(.programs, l.t("Theo ứng dụng · FPS, video và GPU", "Programs · FPS, video and GPUs")) }
+        if display { shortcut(.display, l.t("Màn hình · Tần số quét, HDR và màu sắc", "Display · Refresh rate, HDR and color")) }
+        if !settings.isEmpty {
+            ProGroupCard(title: l.t("Tùy chọn 3D và hiệu năng", "3D and performance settings"), icon: "slider.horizontal.3") {
+                settingsList(settings)
+            }
+        }
+        if cache || zink || kernel || game || sleep || smooth {
+            instantNotice
+            if cache { cacheCard }
+            if kernel { liveKernelTogglesCard }
+            if zink { liveZinkControlsCard }
+            if game { nullMothGameModeCard }
+            if sleep { s3SleepControlCard }
+            if smooth { macOSSmoothnessCard }
+        } else if matches.isEmpty && !presets {
+            ContentUnavailableView {
+                Label(l.t("Không tìm thấy tùy chọn", "No matching settings"), systemImage: "magnifyingglass")
+            } actions: {
+                Button(l.t("Xóa tìm kiếm", "Clear search")) { viewModel.performanceSearchText = "" }
+            }
+        }
+    }
+
+    private var instantNotice: some View {
+        Label(l.t("Một số thao tác bên dưới có hiệu lực ngay, không qua bước Xem & Áp dụng.",
+                  "Some actions below take effect immediately and skip Review & Apply."), systemImage: "bolt.circle")
+            .font(.callout)
+            .foregroundStyle(NVTheme.warning)
+    }
+
+    @ViewBuilder
+    private var advancedSettings: some View {
+        instantNotice
+        cacheCard
+        liveKernelTogglesCard
+        if viewModel.driver?.zinkKeys.isEmpty == false { liveZinkControlsCard }
+        nullMothGameModeCard
+        s3SleepControlCard
+        macOSSmoothnessCard
+
+        if !vramSettings.isEmpty {
+            ProGroupCard(title: l.t("VRAM, Nén màu, BAR1 & Bộ nhớ Shared", "VRAM, Compression, BAR1 & Shared Memory"), icon: "memorychip") {
+                settingsList(vramSettings)
+            }
+        }
+
+        if !engineSettings.isEmpty {
+            ProGroupCard(title: l.t("NVK Engine, Công suất Desktop & Xung GPU", "NVK Engine, Desktop Power & GPU Boost"), icon: "flame") {
+                settingsList(engineSettings)
+            }
+        }
+
+        if !dlssRtSettings.isEmpty {
+            ProGroupCard(title: l.t("DLSS / MetalFX & Ray Tracing", "DLSS / MetalFX & Ray Tracing"), icon: "sparkles") {
+                VStack(spacing: 0) {
+                    dlssRtLiveTestBanner
+                    Rectangle().fill(NVTheme.hairline).frame(height: 1)
+                    settingsList(dlssRtSettings)
+                }
+            }
+        }
+
+        if !aiMlSettings.isEmpty {
+            ProGroupCard(title: l.t("Tăng tốc AI / CoreML & Tensor Core (NVConv)", "AI / CoreML & Tensor-Core Acceleration (NVConv)"), icon: "brain.head.profile") {
+                settingsList(aiMlSettings)
+            }
+        }
+
+        if !pipelineSettings.isEmpty {
+            ProGroupCard(title: l.t("Pipeline Metal, Hazard & Compute GDQ", "Metal Pipeline, Hazard & Compute GDQ"), icon: "cpu") {
+                settingsList(pipelineSettings)
+            }
+        }
+
+        if !latencySettings.isEmpty {
+            ProGroupCard(title: l.t("Độ trễ, Shader Cache & Tiện ích", "Latency, Shader Cache & Profiles"), icon: "bolt") {
+                settingsList(latencySettings)
+            }
+        }
+
+        if !kernelSettings.isEmpty {
+            ProGroupCard(title: l.t("Kernel NVRM, Turing / Small-BAR & Nguồn (Cần khởi động lại)", "NVRM Kernel, Turing / Small-BAR & Power (Reboot Required)"), icon: "gearshape.2") {
+                settingsList(kernelSettings)
+            }
+        }
+    }
+
+    private func descriptors(_ ids: [String]) -> [SettingDescriptor] {
+        ids.compactMap { DriverCatalog.byId[$0] }
+    }
+
     private var vramSettings: [SettingDescriptor] {
-        filter(["color-compression", "local-map-sysmem", "nvk-bar-vram", "shared-vram", "shared-vram-budget", "vram-headroom", "surfin-stage-batch", "vram-spill", "private-pool", "image-pool"])
+        descriptors(["color-compression", "local-map-sysmem", "nvk-bar-vram", "shared-vram", "shared-vram-budget", "vram-headroom", "surfin-stage-batch", "vram-spill", "private-pool", "image-pool"])
     }
 
     private var engineSettings: [SettingDescriptor] {
-        filter(["gpu-boost", "maxpower-mw", "event-wait", "nvk-zcull", "nvk-depth-compr", "nvk-transfer-queue", "game-priority", "game-lower-bg"])
+        descriptors(["gpu-boost", "maxpower-mw", "event-wait", "nvk-zcull", "nvk-depth-compr", "nvk-transfer-queue", "game-priority", "game-lower-bg"])
     }
 
     private var dlssRtSettings: [SettingDescriptor] {
-        filter(["dlss", "dlss-preset", "dlss-rr", "dlss-fg", "hwrt", "nvk-hwrt-query", "nvk-curves", "ws-rt-gate"])
+        descriptors(["dlss", "dlss-preset", "dlss-rr", "dlss-fg", "hwrt", "nvk-hwrt-query", "nvk-curves", "ws-rt-gate"])
     }
 
     private var aiMlSettings: [SettingDescriptor] {
-        filter(["nvconv", "nvconv-tc64", "nvconv-mma", "nvconv-tf32"])
+        descriptors(["nvconv", "nvconv-tc64", "nvconv-mma", "nvconv-tf32"])
     }
 
     private var pipelineSettings: [SettingDescriptor] {
-        filter(["hazard", "hazard-dispatch", "image-layout-general", "gdq-dq", "pretranslate", "pretranslate-threads", "pipeline-threads"])
+        descriptors(["hazard", "hazard-dispatch", "image-layout-general", "gdq-dq", "pretranslate", "pretranslate-threads", "pipeline-threads"])
     }
 
     private var latencySettings: [SettingDescriptor] {
-        filter(["queue-depth", "shader-cache-mb", "app-profiles", "angle-metal", "metal4", "gpu-accounting"])
+        descriptors(["queue-depth", "shader-cache-mb", "app-profiles", "angle-metal", "metal4", "gpu-accounting"])
     }
 
     private var kernelSettings: [SettingDescriptor] {
-        filter(DriverCatalog.all.filter { $0.group == .kernel }.map(\.id))
+        DriverCatalog.all.filter { $0.group == .kernel }
     }
 
-    private func filter(_ ids: [String]) -> [SettingDescriptor] {
-        let items = ids.compactMap { DriverCatalog.byId[$0] }
-        let q = viewModel.performanceSearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return items }
-        return items.filter { d in
-            d.key.lowercased().contains(q)
-                || d.title.lowercased().contains(q)
-                || d.subtitle.lowercased().contains(q)
-                || l.settingTitle(d).lowercased().contains(q)
-                || l.settingSubtitle(d).lowercased().contains(q)
-        }
-    }
+    private var cacheCard: some View {
+        ProCard(padding: 15) {
+            HStack(spacing: 14) {
+                Image(systemName: "internaldrive")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(NVTheme.textSecondary)
+                    .frame(width: 34, height: 34)
+                    .background(NVTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
-    var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 18) {
-                searchAndCacheRow
-
-                if viewModel.performanceSearchText.isEmpty {
-                    liveKernelTogglesCard
-                    liveZinkControlsCard
-                    nullMothGameModeCard
-                    s3SleepControlCard
-                    macOSSmoothnessCard
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(l.t("Bộ nhớ đệm Shader (SPIR-V & AIR)", "Shader Cache Storage (SPIR-V & AIR)"))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(NVTheme.textPrimary)
+                    Text(l.t(
+                        "Đang chiếm \(ByteCountFormatter.string(fromByteCount: viewModel.shaderCacheBytes, countStyle: .file)) trong thư mục cache hệ thống & người dùng.",
+                        "Using \(ByteCountFormatter.string(fromByteCount: viewModel.shaderCacheBytes, countStyle: .file)) across system and user shader caches."
+                    ))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(NVTheme.textSecondary)
                 }
-
-                if !vramSettings.isEmpty {
-                    ProGroupCard(title: l.t("VRAM、颜色压缩、BAR1 与共享内存", "VRAM, Compression, BAR1 & Shared Memory"), icon: "memorychip") {
-                        settingsList(vramSettings)
+                Spacer()
+                Button {
+                    Task { await viewModel.clearShaderCaches() }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 11))
+                        Text(l.t("Dọn Shader Cache", "Clear Cache"))
+                            .font(.system(size: 12, weight: .medium))
                     }
+                    .foregroundStyle(NVTheme.textPrimary)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(NVTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(NVTheme.hairline, lineWidth: 1))
                 }
-
-                if !engineSettings.isEmpty {
-                    ProGroupCard(title: l.t("NVK 引擎、桌面功耗与 GPU 升频", "NVK Engine, Desktop Power & GPU Boost"), icon: "flame") {
-                        settingsList(engineSettings)
-                    }
-                }
-
-                if !dlssRtSettings.isEmpty {
-                    ProGroupCard(title: l.t("DLSS / MetalFX 与光线追踪", "DLSS / MetalFX & Ray Tracing"), icon: "sparkles") {
-                        VStack(spacing: 0) {
-                            dlssRtLiveTestBanner
-                            Rectangle().fill(NVTheme.hairline).frame(height: 1)
-                            settingsList(dlssRtSettings)
-                        }
-                    }
-                }
-
-                if !aiMlSettings.isEmpty {
-                    ProGroupCard(title: l.t("AI / CoreML 与 Tensor Core 加速（NVConv）", "AI / CoreML & Tensor-Core Acceleration (NVConv)"), icon: "brain.head.profile") {
-                        settingsList(aiMlSettings)
-                    }
-                }
-
-                if !pipelineSettings.isEmpty {
-                    ProGroupCard(title: l.t("Metal 管线、资源依赖跟踪与 GDQ 计算", "Metal Pipeline, Hazard & Compute GDQ"), icon: "cpu") {
-                        settingsList(pipelineSettings)
-                    }
-                }
-
-                if !latencySettings.isEmpty {
-                    ProGroupCard(title: l.t("延迟、着色器缓存与配置", "Latency, Shader Cache & Profiles"), icon: "bolt") {
-                        settingsList(latencySettings)
-                    }
-                }
-
-                if !kernelSettings.isEmpty {
-                    ProGroupCard(title: l.t("NVRM 内核、Turing / Small-BAR 与电源（需要重启）", "NVRM Kernel, Turing / Small-BAR & Power (Reboot Required)"), icon: "gearshape.2") {
-                        settingsList(kernelSettings)
-                    }
-                }
-
-                if vramSettings.isEmpty && engineSettings.isEmpty && dlssRtSettings.isEmpty && aiMlSettings.isEmpty && pipelineSettings.isEmpty && latencySettings.isEmpty && kernelSettings.isEmpty {
-                    ProCard(padding: 20) {
-                        Text(l.t("未找到匹配“\(viewModel.performanceSearchText)”的设置。", "No settings match \"\(viewModel.performanceSearchText)\"."))
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(NVTheme.textSecondary)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                    }
-                }
-            }
-            .padding(.horizontal, 24)
-            .padding(.top, 18)
-            .padding(.bottom, viewModel.hasPendingChanges ? 84 : 24)
-        }
-    }
-
-    private var searchAndCacheRow: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12))
-                    .foregroundStyle(NVTheme.textTertiary)
-                TextField(
-                    l.t("快速筛选设置或参数名（例如：DLSS、Small-BAR、Turing、NVConv、TF32、MaxPower、noflip…）",
-                        "Filter settings or flag names (e.g. DLSS, Small-BAR, Turing, NVConv, TF32, MaxPower, noflip…)"),
-                    text: $viewModel.performanceSearchText
-                )
-                .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
-                if !viewModel.performanceSearchText.isEmpty {
-                    Button {
-                        viewModel.performanceSearchText = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundStyle(NVTheme.textTertiary)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(NVTheme.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(NVTheme.hairline, lineWidth: 1))
-
-            if viewModel.performanceSearchText.isEmpty {
-                ProCard(padding: 15) {
-                    HStack(spacing: 14) {
-                        Image(systemName: "internaldrive")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(NVTheme.textSecondary)
-                            .frame(width: 34, height: 34)
-                            .background(NVTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(l.t("着色器缓存（SPIR-V 与 AIR）", "Shader Cache Storage (SPIR-V & AIR)"))
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(NVTheme.textPrimary)
-                            Text(l.t(
-                                "系统与用户着色器缓存共占用 \(ByteCountFormatter.string(fromByteCount: viewModel.shaderCacheBytes, countStyle: .file))。",
-                                "Using \(ByteCountFormatter.string(fromByteCount: viewModel.shaderCacheBytes, countStyle: .file)) across system and user shader caches."
-                            ))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(NVTheme.textSecondary)
-                        }
-                        Spacer()
-                        Button {
-                            Task { await viewModel.clearShaderCaches() }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "trash")
-                                    .font(.system(size: 11))
-                                Text(l.t("清理着色器缓存", "Clear Cache"))
-                                    .font(.system(size: 12, weight: .medium))
-                            }
-                            .foregroundStyle(NVTheme.textPrimary)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
-                            .background(NVTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(NVTheme.hairline, lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(viewModel.isApplying)
-                    }
-                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.isApplying || !viewModel.canEdit("shader-cache-mb"))
             }
         }
     }
@@ -198,12 +314,12 @@ struct PerformanceView: View {
         let hasAny = lc.tgpEnable != nil || lc.flipInterval != nil || lc.iopFlip != nil || lc.iopAsync != nil || lc.surfaceGpuOn != nil || lc.vramPrezero != nil
         return Group {
             if hasAny {
-                ProGroupCard(title: l.t("实时内核控制（立即生效 · 无需重启）", "Live Kernel Controls (Instant · No Reboot)"), icon: "bolt.horizontal") {
+                ProGroupCard(title: l.t("Điều khiển Kernel trực tiếp (Áp dụng ngay · Không reboot)", "Live Kernel Controls (Instant · No Reboot)"), icon: "bolt.horizontal") {
                     VStack(spacing: 0) {
                         if let tgp = lc.tgpEnable {
                             liveSysctlRow(
-                                title: l.t("笔记本动态 TGP Boost（debug.nvrm_tgp_enable）", "Live Laptop TGP Boost (debug.nvrm_tgp_enable)"),
-                                subtitle: l.t("开启 = 接通电源时使用最高功耗上限；关闭 = 立即回到 VBIOS 基础功耗，降低温度。", "On = full AC TGP boost; Off = immediate cool VBIOS base power limit."),
+                                title: l.t("TGP Boost động Laptop (debug.nvrm_tgp_enable)", "Live Laptop TGP Boost (debug.nvrm_tgp_enable)"),
+                                subtitle: l.t("Bật = tăng trần công suất tối đa khi cắm sạc; Tắt = hạ về công suất nền VBIOS mát máy ngay lập tức.", "On = full AC TGP boost; Off = immediate cool VBIOS base power limit."),
                                 isOn: tgp != 0,
                                 sysctlName: "debug.nvrm_tgp_enable"
                             )
@@ -211,8 +327,8 @@ struct PerformanceView: View {
                         }
                         if let iopFlip = lc.iopFlip {
                             liveSysctlRow(
-                                title: l.t("零拷贝扫描输出（debug.nvaccel_iop_flip）", "Zero-Copy Scanout Flip (debug.nvaccel_iop_flip)"),
-                                subtitle: l.t("开启（1）= 直接从 VRAM 扫描输出，速度更快；关闭（0）= 立即切换到 copy-path，可在不重启的情况下测试 Turing / Small-BAR 闪烁。", "On (1) = fast direct VRAM scanout; Off (0) = instant copy-path fallback to test Turing / Small-BAR flicker without rebooting."),
+                                title: l.t("Zero-Copy Scanout Flip (debug.nvaccel_iop_flip)", "Zero-Copy Scanout Flip (debug.nvaccel_iop_flip)"),
+                                subtitle: l.t("Bật (1) = xuất hình trực tiếp từ VRAM siêu mượt; Tắt (0) = chuyển ngay sang copy-path để thử trị nháy Turing / Small-BAR không cần reboot.", "On (1) = fast direct VRAM scanout; Off (0) = instant copy-path fallback to test Turing / Small-BAR flicker without rebooting."),
                                 isOn: iopFlip != 0,
                                 sysctlName: "debug.nvaccel_iop_flip"
                             )
@@ -220,8 +336,8 @@ struct PerformanceView: View {
                         }
                         if let flip = lc.flipInterval {
                             liveSysctlRow(
-                                title: l.t("零拷贝翻转垂直同步（debug.nvrmfb_flip_interval）", "Zero-Copy Flip VSync (debug.nvrmfb_flip_interval)"),
-                                subtitle: l.t("开启（1）= 按 VSync 同步桌面；关闭（0）= 立即翻转，降低延迟。", "On (1) = VSync-paced desktop; Off (0) = immediate low-latency flip."),
+                                title: l.t("Zero-Copy Flip VSync (debug.nvrmfb_flip_interval)", "Zero-Copy Flip VSync (debug.nvrmfb_flip_interval)"),
+                                subtitle: l.t("Bật (1) = đồng bộ VSync mượt desktop; Tắt (0) = lật khung hình tức thì giảm độ trễ.", "On (1) = VSync-paced desktop; Off (0) = immediate low-latency flip."),
                                 isOn: flip != 0,
                                 sysctlName: "debug.nvrmfb_flip_interval"
                             )
@@ -229,8 +345,8 @@ struct PerformanceView: View {
                         }
                         if let asyncFlip = lc.iopAsync {
                             liveSysctlRow(
-                                title: l.t("合成器异步提交帧（debug.nvaccel_iop_async）", "Async Compositor Present (debug.nvaccel_iop_async)"),
-                                subtitle: l.t("开启（1）= WindowServer 异步提交帧，更流畅；关闭（0）= 使用旧版同步翻转。", "On (1) = asynchronous Apple-style swap; Off (0) = legacy synchronous flip."),
+                                title: l.t("Async Compositor Present (debug.nvaccel_iop_async)", "Async Compositor Present (debug.nvaccel_iop_async)"),
+                                subtitle: l.t("Bật (1) = WindowServer đẩy khung hình bất đồng bộ mượt hơn; Tắt (0) = đồng bộ cũ.", "On (1) = asynchronous Apple-style swap; Off (0) = legacy synchronous flip."),
                                 isOn: asyncFlip != 0,
                                 sysctlName: "debug.nvaccel_iop_async"
                             )
@@ -240,8 +356,8 @@ struct PerformanceView: View {
                         }
                         if let sg = lc.surfaceGpuOn {
                             liveSysctlRow(
-                                title: l.t("跟踪 IOSurface 的 GPU 完成状态（debug.nvaccel_surface_gpu_on）", "Surface GPU Tracking (debug.nvaccel_surface_gpu_on)"),
-                                subtitle: l.t("开启（1）= 使用 GPU 标记同步 IOSurface，减少拖动/缩放窗口时的卡顿。", "On (1) = GPU-tracked IOSurface completion for smoother window compositing."),
+                                title: l.t("Surface GPU Tracking (debug.nvaccel_surface_gpu_on)", "Surface GPU Tracking (debug.nvaccel_surface_gpu_on)"),
+                                subtitle: l.t("Bật (1) = đồng bộ IOSurface bằng dấu GPU giảm khựng kéo/thu nhỏ cửa sổ.", "On (1) = GPU-tracked IOSurface completion for smoother window compositing."),
                                 isOn: sg != 0,
                                 sysctlName: "debug.nvaccel_surface_gpu_on"
                             )
@@ -261,44 +377,44 @@ struct PerformanceView: View {
     private var nullMothGameModeCard: some View {
         let gm = viewModel.gameModeStatus
         let visible = gm.serviceInstalled || gm.daemonPlistExists || gm.indicatorPlistExists
-        let gpOff = viewModel.savedValues["game-priority"] == "0"
-        let bgOff = viewModel.savedValues["game-lower-bg"] == "0"
-        let isEnabled = gm.isAnyServiceRunning || !(gpOff && bgOff && !gm.serviceInstalled)
-        let activeRunning = gm.isAnyServiceRunning
+        let gpOff = viewModel.driver?.configured["game-priority"] == "0"
+        let bgOff = viewModel.driver?.configured["game-lower-bg"] == "0"
+        let isEnabled = gm.isAnyServiceRunning || !gpOff || !bgOff
+        let activeRunning = gm.daemonLoaded
 
         return Group {
             if visible {
                 ProGroupCard(
-                    title: l.t("NullMoth Game Mode（立即生效 · 无需重启）", "NullMoth Game Mode (Live Control · No Reboot)"),
+                    title: l.t("NullMoth Game Mode (Áp dụng ngay · Không reboot)", "NullMoth Game Mode (Live Control · No Reboot)"),
                     icon: "gamecontroller"
                 ) {
                     VStack(spacing: 0) {
                         HStack(spacing: 14) {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack(spacing: 7) {
-                                    Text(l.t("游戏时自动优化 CPU 与 GPU（NullMoth Game Mode）", "Automatic Game Mode Service & GPU Scheduling"))
+                                    Text(l.t("Tự động tối ưu CPU & GPU khi chơi game (NullMoth Game Mode)", "Automatic Game Mode Service & GPU Scheduling"))
                                         .font(.system(size: 13, weight: .medium))
                                         .foregroundStyle(NVTheme.textPrimary)
 
                                     if activeRunning {
                                         StatusPill(
                                             text: gm.gameCurrentlyActive
-                                                ? l.t("游戏运行中已激活", "Game Active Now")
-                                                : l.t("已启用", "Enabled"),
+                                                ? l.t("Đang kích hoạt trong game", "Game Active Now")
+                                                : l.t("Đang bật", "Enabled"),
                                             tone: .positive,
                                             icon: "bolt.fill"
                                         )
                                     } else if gpOff && bgOff {
-                                        StatusPill(text: l.t("已完全关闭", "Fully Disabled"), tone: .neutral)
+                                        StatusPill(text: l.t("Đã tắt hoàn toàn", "Fully Disabled"), tone: .neutral)
                                     } else {
                                         StatusPill(
-                                            text: l.t("服务已停止（GPU 覆盖尚未关闭）", "Service Stopped"),
+                                            text: l.t("Service đã dừng (GPU override chưa tắt)", "Service Stopped"),
                                             tone: .warning
                                         )
                                     }
                                 }
                                 Text(l.t(
-                                    "关闭此开关会停止 com.nullmoth.gamemode daemon 与菜单栏指示器，恢复进程优先级，并将 NVMTL_GAME_GPU_PRIORITY=0 与 NVMTL_GAME_LOWER_BACKGROUND=0 写入 nvrm610.conf。",
+                                    "Tắt nút này sẽ dừng daemon com.nullmoth.gamemode + biểu tượng Menu Bar, hoàn tác mức ưu tiên tiến trình và ghi NVMTL_GAME_GPU_PRIORITY=0 + NVMTL_GAME_LOWER_BACKGROUND=0 vào nvrm610.conf.",
                                     "Turning this off stops com.nullmoth.gamemode daemon + Menu Bar indicator, restores running processes, and writes NVMTL_GAME_GPU_PRIORITY=0 + NVMTL_GAME_LOWER_BACKGROUND=0 in nvrm610.conf."
                                 ))
                                 .font(.system(size: 11.5))
@@ -309,7 +425,7 @@ struct PerformanceView: View {
                                 ProgressView().controlSize(.small)
                             } else {
                                 Toggle("", isOn: Binding(
-                                    get: { activeRunning || !gpOff || !bgOff },
+                                    get: { activeRunning },
                                     set: { next in
                                         Task { await viewModel.setNullMothGameModeEnabled(next) }
                                     }
@@ -329,8 +445,8 @@ struct PerformanceView: View {
                                     .font(.system(size: 11))
                                     .foregroundStyle(NVTheme.textTertiary)
                                 Text(l.t(
-                                    "状态：Daemon \(gm.daemonLoaded ? "运行中" : "已停止") · Indicator \(gm.indicatorLoaded ? "运行中" : "已停止") · GPU Priority=\(viewModel.savedValues["game-priority"] ?? "auto(1)") · Lower BG=\(viewModel.savedValues["game-lower-bg"] ?? "auto(1)")。",
-                                    "State: Daemon \(gm.daemonLoaded ? "running" : "stopped") · Indicator \(gm.indicatorLoaded ? "running" : "stopped") · GPU Priority=\(viewModel.savedValues["game-priority"] ?? "auto(1)") · Lower BG=\(viewModel.savedValues["game-lower-bg"] ?? "auto(1)")."
+                                    "Trạng thái: Daemon \(gm.daemonLoaded ? "chạy" : "dừng") · Indicator \(gm.indicatorLoaded ? "chạy" : "dừng") · GPU Priority=\(viewModel.driver?.configured["game-priority"] ?? "auto") · Lower BG=\(viewModel.driver?.configured["game-lower-bg"] ?? "auto").",
+                                    "State: Daemon \(gm.daemonLoaded ? "running" : "stopped") · Indicator \(gm.indicatorLoaded ? "running" : "stopped") · GPU Priority=\(viewModel.driver?.configured["game-priority"] ?? "auto") · Lower BG=\(viewModel.driver?.configured["game-lower-bg"] ?? "auto")."
                                 ))
                                 .font(.system(size: 11))
                                 .foregroundStyle(NVTheme.textTertiary)
@@ -338,7 +454,7 @@ struct PerformanceView: View {
                                 Button {
                                     Task { await viewModel.setNullMothGameModeEnabled(false) }
                                 } label: {
-                                    Text(l.t("立即关闭 Game Mode", "Disable Game Mode"))
+                                    Text(l.t("Tắt Game Mode ngay", "Disable Game Mode"))
                                         .font(.system(size: 11.5, weight: .semibold))
                                         .foregroundStyle(NVTheme.warning)
                                         .padding(.horizontal, 10)
@@ -354,6 +470,7 @@ struct PerformanceView: View {
                         }
                     }
                 }
+                .disabled(viewModel.hasPendingChanges || !viewModel.canEdit("game-priority") || !viewModel.canEdit("game-lower-bg"))
             }
         }
     }
@@ -366,17 +483,17 @@ struct PerformanceView: View {
 
         let profileLabel: String = switch s3.profileKind {
         case .laptopMux:
-            l.t("笔记本独显 + ACPI eDP MUX", "Laptop dGPU + ACPI eDP MUX")
+            l.t("Laptop dGPU + ACPI eDP MUX", "Laptop dGPU + ACPI eDP MUX")
         case .laptopDgpuOnly:
-            l.t("笔记本仅独显（无核显）", "Laptop dGPU-only (no iGPU)")
+            l.t("Laptop dGPU-only (không iGPU)", "Laptop dGPU-only (no iGPU)")
         case .desktopExternal:
-            l.t("台式机或外接显示器 + 核显", "Desktop / External Monitor + iGPU")
+            l.t("Máy bàn / Màn hình rời + iGPU", "Desktop / External Monitor + iGPU")
         case .unknown:
-            l.t("ACPI 显卡拓扑未知", "ACPI GPU Topology Unknown")
+            l.t("Chưa rõ cấu trúc ACPI GPU", "ACPI GPU Topology Unknown")
         }
 
         return ProGroupCard(
-            title: l.t("S3 睡眠与显示唤醒", "S3 Sleep & Display Wake Control (Universal)"),
+            title: l.t("Quản lý Sleep S3 & Đánh thức màn hình (Đa máy)", "S3 Sleep & Display Wake Control (Universal)"),
             icon: "moon.stars"
         ) {
             VStack(spacing: 0) {
@@ -393,12 +510,12 @@ struct PerformanceView: View {
 
                             if s3.deepIdleSupported == true {
                                 StatusPill(
-                                    text: l.t("深度空闲（S0ix）已开启", "Deep Idle (S0ix): Active"),
+                                    text: l.t("Deep Idle (S0ix): Đang bật", "Deep Idle (S0ix): Active"),
                                     tone: .warning
                                 )
                             } else {
                                 StatusPill(
-                                    text: l.t("ACPI S3 已就绪", "ACPI S3: Ready"),
+                                    text: l.t("ACPI S3: Sẵn sàng", "ACPI S3: Ready"),
                                     tone: .positive
                                 )
                             }
@@ -420,22 +537,22 @@ struct PerformanceView: View {
                 HStack(alignment: .center, spacing: 14) {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 7) {
-                            Text(l.t("S3 唤醒后恢复显示（nvrms3fix=1）", "Universal S3 Wake Recovery (nvrms3fix=1)"))
+                            Text(l.t("Phục hồi màn hình sau Sleep S3 (nvrms3fix=1)", "Universal S3 Wake Recovery (nvrms3fix=1)"))
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(NVTheme.textPrimary)
                             if !s3.nvrmKextSupportsS3Fix {
-                                StatusPill(text: l.t("NVRM.kext 尚未应用 S3 补丁", "NVRM.kext Unpatched"), tone: .warning, icon: "exclamationmark.triangle.fill")
+                                StatusPill(text: l.t("NVRM.kext chưa có vá S3", "NVRM.kext Unpatched"), tone: .warning, icon: "exclamationmark.triangle.fill")
                             } else if s3.anyS3FixBootArgActive {
-                                StatusPill(text: l.t("已开启（Kext 已修补）", "Active (Patched Kext)"), tone: .positive, icon: "checkmark.circle.fill")
+                                StatusPill(text: l.t("Đang bật (Kext đã vá)", "Active (Patched Kext)"), tone: .positive, icon: "checkmark.circle.fill")
                             } else {
-                                StatusPill(text: l.t("Kext 已修补 · 已关闭", "Patched Kext · Off"), tone: .neutral)
+                                StatusPill(text: l.t("Kext đã vá · Đang tắt", "Patched Kext · Off"), tone: .neutral)
                             }
                             if s3FixChanged {
-                                StatusPill(text: l.t("待应用并重启", "Pending Apply + Reboot"), tone: .warning)
+                                StatusPill(text: l.t("Chờ Áp dụng + Reboot", "Pending Apply + Reboot"), tone: .warning)
                             }
                         }
                         Text(l.t(
-                            "使用已修补的 NVRM，在 S3 唤醒时等待 PCIe D0 稳定，并恢复 ACPI eDP MUX（MXDM/MXDS/LRST）及 DP/HDMI 的 EDID 和热插拔状态。",
+                            "Bật PCIe D0 settle, khôi phục ACPI eDP MUX động (MXDM/MXDS/LRST) và EDID/hotplug DP/HDMI trên NVRM đã vá.",
                             "Enables PCIe D0 settle, dynamic ACPI eDP MUX recovery (MXDM/MXDS/LRST), and DP/HDMI EDID/hotplug restore on patched NVRM."
                         ))
                         .font(.system(size: 11.5))
@@ -443,7 +560,7 @@ struct PerformanceView: View {
 
                         if !s3.nvrmKextSupportsS3Fix {
                             Text(l.t(
-                                "当前 NVRM.kext 尚未包含 S3 补丁。点击下方按钮可下载与驱动匹配的 NVRM.kext 和 NVRMFB.kext，校验 SHA-256，备份 AuxKC 后安装。",
+                                "NVRM.kext hiện tại chưa có bản vá S3. Bấm nút bên dưới để tự động tải đúng cặp NVRM.kext + NVRMFB.kext theo phiên bản driver, kiểm tra SHA-256, backup AuxKC và cài luôn.",
                                 "Installed NVRM.kext is unpatched. Click below to auto-download the matching NVRM.kext + NVRMFB.kext pair, verify SHA-256, back up AuxKC, and install."
                             ))
                             .font(.system(size: 11))
@@ -466,7 +583,7 @@ struct PerformanceView: View {
                                         Button {
                                             viewModel.cancelS3KextInstall()
                                         } label: {
-                                            Text(l.t("取消", "Cancel"))
+                                            Text(l.t("Hủy", "Cancel"))
                                                 .font(.system(size: 11, weight: .medium))
                                                 .foregroundStyle(NVTheme.textSecondary)
                                                 .padding(.horizontal, 8)
@@ -476,7 +593,7 @@ struct PerformanceView: View {
                                         }
                                         .buttonStyle(.plain)
                                     }
-                                    Text(viewModel.s3InstallStageText ?? l.t("正在处理…", "Working..."))
+                                    Text(viewModel.s3InstallStageText ?? l.t("Đang xử lý...", "Working..."))
                                         .font(.system(size: 11.5, design: .monospaced))
                                         .foregroundStyle(NVTheme.textSecondary)
                                         .monospacedDigit()
@@ -486,7 +603,7 @@ struct PerformanceView: View {
                                         Task { await viewModel.installMatchingS3Kexts() }
                                     } label: {
                                         Label(
-                                            l.t("下载并安装两个 S3 Kext\(verSuffix)", "Auto-Install 2 S3 Kexts\(verSuffix)"),
+                                            l.t("Tự động tải & cài 2 Kext S3\(verSuffix)", "Auto-Install 2 S3 Kexts\(verSuffix)"),
                                             systemImage: "arrow.down.circle.fill"
                                         )
                                         .font(.system(size: 11.5, weight: .semibold))
@@ -497,18 +614,19 @@ struct PerformanceView: View {
                                         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(NVTheme.accent.opacity(0.38), lineWidth: 1))
                                     }
                                     .buttonStyle(.plain)
+                                    .disabled(viewModel.driver?.bootArgs == nil || viewModel.hasPendingChanges || viewModel.isApplying)
 
                                     if let errDetail = viewModel.s3InstallErrorDetail, !errDetail.isEmpty {
                                         VStack(alignment: .leading, spacing: 6) {
                                             HStack(spacing: 8) {
-                                                Text(l.t("S3 Kext 安装错误", "S3 Kext Install Error:"))
+                                                Text(l.t("Chi tiết lỗi cài Kext S3:", "S3 Kext Install Error:"))
                                                     .font(.system(size: 11, weight: .semibold))
                                                     .foregroundStyle(NVTheme.danger)
                                                 Spacer()
                                                 Button {
                                                     viewModel.copyS3InstallError()
                                                 } label: {
-                                                    Label(l.t("复制错误", "Copy Error"), systemImage: "doc.on.doc")
+                                                    Label(l.t("Copy lỗi", "Copy Error"), systemImage: "doc.on.doc")
                                                         .font(.system(size: 10.5, weight: .medium))
                                                         .foregroundStyle(NVTheme.textPrimary)
                                                 }
@@ -539,7 +657,7 @@ struct PerformanceView: View {
 
                         if nopmConflict && s3FixDraftOn {
                             Text(l.t(
-                                "当前启用了 -nvrmnopm，NVRM 的睡眠与唤醒钩子已禁用。测试完整 S3 流程前需移除该启动参数。",
+                                "Cảnh báo: -nvrmnopm đang bật — sẽ vô hiệu hóa móc sleep/wake của NVRM. Tắt -nvrmnopm nếu bạn muốn test Sleep S3 đầy đủ.",
                                 "Warning: -nvrmnopm is active and bypasses NVRM sleep/wake hooks. Disable -nvrmnopm to use full S3 wake recovery."
                             ))
                             .font(.system(size: 11))
@@ -549,7 +667,7 @@ struct PerformanceView: View {
                         if let url = URL(string: "https://github.com/xnpty/S3-eDP-Wake-Fix") {
                             Link(destination: url) {
                                 Label(
-                                    l.t("查看 S3-eDP-Wake-Fix 项目", "Open S3-eDP-Wake-Fix repo (Universal)"),
+                                    l.t("Mở bản vá S3-eDP-Wake-Fix (đa máy)", "Open S3-eDP-Wake-Fix repo (Universal)"),
                                     systemImage: "arrow.up.right.square"
                                 )
                                 .font(.system(size: 11, weight: .medium))
@@ -566,6 +684,7 @@ struct PerformanceView: View {
                     ))
                     .labelsHidden()
                     .toggleStyle(.switch)
+                    .disabled(!viewModel.canEdit("nvrm-s3-fix") || !s3.nvrmKextSupportsS3Fix)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
@@ -575,13 +694,13 @@ struct PerformanceView: View {
                 HStack(alignment: .center, spacing: 14) {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 7) {
-                            Text(l.t("macOS 电源设置（pmset -g）", "macOS Power Management (pmset -g)"))
+                            Text(l.t("Cấu hình nguồn macOS (pmset -g)", "macOS Power Management (pmset -g)"))
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(NVTheme.textPrimary)
                             StatusPill(
                                 text: s3.isPmsetS3Optimized
-                                    ? l.t("已针对 S3 优化", "S3 Optimized")
-                                    : l.t("尚未针对 S3 优化", "Default / Unoptimized"),
+                                    ? l.t("S3 Tối ưu", "S3 Optimized")
+                                    : l.t("Mặc định / Chưa tối ưu", "Default / Unoptimized"),
                                 tone: s3.isPmsetS3Optimized ? .positive : .neutral
                             )
                         }
@@ -603,7 +722,7 @@ struct PerformanceView: View {
                             Button {
                                 Task { await viewModel.applySafeS3Pmset() }
                             } label: {
-                                Text(l.t("优化 S3 睡眠", "Optimize S3"))
+                                Text(l.t("Tối ưu Sleep S3", "Optimize S3"))
                                     .font(.system(size: 11.5, weight: .semibold))
                                     .foregroundStyle(s3.isPmsetS3Optimized ? NVTheme.textSecondary : NVTheme.accent)
                                     .padding(.horizontal, 10)
@@ -617,7 +736,7 @@ struct PerformanceView: View {
                             Button {
                                 Task { await viewModel.restoreDefaultPmset() }
                             } label: {
-                                Text(l.t("恢复默认", "Defaults"))
+                                Text(l.t("Mặc định", "Defaults"))
                                     .font(.system(size: 11.5, weight: .medium))
                                     .foregroundStyle(NVTheme.textSecondary)
                                     .padding(.horizontal, 10)
@@ -640,30 +759,30 @@ struct PerformanceView: View {
         let pillText: String
         let pillTone: PillTone
         if ui.isFullyOptimized {
-            pillText = l.t("已优化（9/9）", "Optimized (9/9)")
+            pillText = l.t("Đã tối ưu (9/9)", "Optimized (9/9)")
             pillTone = .positive
         } else if ui.hasAnyApplied {
-            pillText = l.t("部分已应用（\(ui.appliedCount)/9）", "Partial (\(ui.appliedCount)/9)")
+            pillText = l.t("Một phần (\(ui.appliedCount)/9)", "Partial (\(ui.appliedCount)/9)")
             pillTone = .warning
         } else {
-            pillText = l.t("macOS 默认", "macOS Defaults")
+            pillText = l.t("Mặc định macOS", "macOS Defaults")
             pillTone = .neutral
         }
 
         return ProGroupCard(
-            title: l.t("macOS 界面流畅度（Dock、访达与窗口 · 无需密码）", "macOS UI Smoothness Boost (Dock, Finder & Windows · No Password)"),
+            title: l.t("Tối ưu độ mượt giao diện macOS (Dock, Finder & Cửa sổ · Không cần mật khẩu)", "macOS UI Smoothness Boost (Dock, Finder & Windows · No Password)"),
             icon: "wand.and.stars"
         ) {
             HStack(alignment: .center, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 7) {
-                        Text(l.t("缩短 Dock、调度中心、访达和窗口动画的等待时间", "Snappier Dock, Mission Control, Finder & Window Animations"))
+                        Text(l.t("Giảm độ trễ Dock, Launchpad, Finder & hiệu ứng cửa sổ", "Snappier Dock, Mission Control, Finder & Window Animations"))
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(NVTheme.textPrimary)
                         StatusPill(text: pillText, tone: pillTone)
                     }
                     Text(l.t(
-                        "调整 9 项系统偏好，包括 Dock 自动隐藏、调度中心、启动台、访达与窗口动画、窗口缩放和快速查看。应用后会重新启动 Dock 和访达。",
+                        "Tự động áp dụng 9 tinh chỉnh defaults (Dock autohide 0s / 0.15s, Exposé 0.12s, Launchpad 0.1s, tắt hiệu ứng Finder/cửa sổ, resize 0.001s, QuickLook 0s) và tự làm mới Dock + Finder.",
                         "Applies 9 macOS defaults tweaks (Dock autohide 0s / 0.15s, Exposé 0.12s, Launchpad 0.1s, disable Finder/window animations, resize 0.001s, QuickLook 0s) and restarts Dock + Finder."
                     ))
                     .font(.system(size: 11.5))
@@ -678,7 +797,7 @@ struct PerformanceView: View {
                         Button {
                             Task { await viewModel.applyMacOSUISmoothness() }
                         } label: {
-                            Text(l.t("优化 macOS 界面", "Optimize macOS UI"))
+                            Text(l.t("Tối ưu độ mượt macOS", "Optimize macOS UI"))
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(ui.isFullyOptimized ? NVTheme.textSecondary : NVTheme.accent)
                                 .padding(.horizontal, 10)
@@ -693,7 +812,7 @@ struct PerformanceView: View {
                             Button {
                                 Task { await viewModel.restoreMacOSUIDefaults() }
                             } label: {
-                                Text(l.t("恢复默认", "Defaults"))
+                                Text(l.t("Mặc định", "Defaults"))
                                     .font(.system(size: 11.5, weight: .medium))
                                     .foregroundStyle(NVTheme.textSecondary)
                                     .padding(.horizontal, 10)
@@ -715,13 +834,14 @@ struct PerformanceView: View {
         let z = viewModel.liveZink
         let zd = viewModel.zinkDefaults
         let turingAuto = zd.turingAutoActive
+        let available = viewModel.driver?.zinkKeys ?? []
         return ProGroupCard(
-            title: l.t("实时 OpenGL / Zink 控制（Turing / Small-BAR 防闪烁 · 无需密码）", "Live OpenGL / Zink Controls (Turing / Small-BAR Anti-Flicker · No Password)"),
+            title: l.t("OpenGL / Zink trực tiếp (Chống nháy Turing / Small-BAR · Không cần mật khẩu)", "Live OpenGL / Zink Controls (Turing / Small-BAR Anti-Flicker · No Password)"),
             icon: "cube.transparent"
         ) {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
-                    Text(l.t("快捷操作：", "Quick Actions:"))
+                    Text(l.t("Bấm nhanh:", "Quick Actions:"))
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(NVTheme.textSecondary)
 
@@ -729,14 +849,14 @@ struct PerformanceView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "checkmark.shield.fill")
                                 .font(.system(size: 11))
-                            Text(l.t("Turing 驱动已自动防闪烁", "Turing: driver auto anti-flicker"))
+                            Text(l.t("Turing: driver tự chống nháy", "Turing: driver auto anti-flicker"))
                                 .font(.system(size: 11.5, weight: .semibold))
                         }
                         .foregroundStyle(NVTheme.accent)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .background(NVTheme.accentSoft, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .help(l.t("Turing 驱动默认使用 ASYNC_PRESENT=0 和 SKIP_FLUSH_EVERY=1。",
+                        .help(l.t("Driver đã mặc định ASYNC_PRESENT=0 và SKIP_FLUSH_EVERY=1 trên Turing, không cần ghi đè.",
                                   "The driver already defaults to ASYNC_PRESENT=0 and SKIP_FLUSH_EVERY=1 on Turing; no override needed."))
                     } else {
                         Button {
@@ -745,7 +865,7 @@ struct PerformanceView: View {
                             HStack(spacing: 5) {
                                 Image(systemName: "shield.lefthalf.filled")
                                     .font(.system(size: 11))
-                                Text(l.t("修复 Turing 闪烁（一键）", "Turing Anti-Flicker (1-click)"))
+                                Text(l.t("Sửa nháy Turing (1-click)", "Turing Anti-Flicker (1-click)"))
                                     .font(.system(size: 11.5, weight: .semibold))
                             }
                             .foregroundStyle(NVTheme.accent)
@@ -754,6 +874,7 @@ struct PerformanceView: View {
                             .background(NVTheme.accentSoft, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(NVTheme.accent.opacity(0.35), lineWidth: 1))
                         }
+                        .disabled(!available.isSuperset(of: ["NVKZINK_SKIP_FLUSH_EVERY", "NVKZINK_ASYNC_PRESENT", "NULLMOTH_PRESENT_MAILBOX"]))
                         .buttonStyle(.plain)
                     }
 
@@ -763,7 +884,7 @@ struct PerformanceView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "hare")
                                 .font(.system(size: 11))
-                            Text(l.t("优化 OpenGL 帧率", "Boost OpenGL FPS"))
+                            Text(l.t("Tối ưu FPS OpenGL", "Boost OpenGL FPS"))
                                 .font(.system(size: 11.5, weight: .medium))
                         }
                         .foregroundStyle(NVTheme.textPrimary)
@@ -772,6 +893,7 @@ struct PerformanceView: View {
                         .background(NVTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(NVTheme.hairline, lineWidth: 1))
                     }
+                    .disabled(!available.isSuperset(of: ["NVKZINK_SKIP_FLUSH_EVERY", "NVKZINK_ASYNC_PRESENT", "NULLMOTH_PRESENT_MAILBOX", "NVKZINK_GLTHREAD", "NVKZINK_NO_ERROR", "NVKZINK_PRESENT"]))
                     .buttonStyle(.plain)
 
                     Spacer()
@@ -780,7 +902,7 @@ struct PerformanceView: View {
                         Button {
                             Task { await viewModel.resetLiveZinkDefaults() }
                         } label: {
-                            Text(l.t("恢复默认", "Reset"))
+                            Text(l.t("Về mặc định", "Reset"))
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(NVTheme.textSecondary)
                                 .padding(.horizontal, 9)
@@ -796,10 +918,10 @@ struct PerformanceView: View {
                 Rectangle().fill(NVTheme.hairline).frame(height: 1)
 
                 VStack(alignment: .leading, spacing: 3) {
-                    let gen = zd.gpuGeneration.isEmpty ? l.t("未知", "unknown") : zd.gpuGeneration
-                    let asyncSrc = z.asyncPresent == nil ? l.t("驱动默认", "driver default") : l.t("手动覆盖", "override")
-                    let flushSrc = z.skipFlushEvery == nil ? l.t("驱动默认", "driver default") : l.t("手动覆盖", "override")
-                    Text(l.t("实际生效的驱动设置（GPU \(gen)）", "Driver effective settings (GPU \(gen)):"))
+                    let gen = zd.gpuGeneration.isEmpty ? l.t("không rõ", "unknown") : zd.gpuGeneration
+                    let asyncSrc = z.asyncPresent == nil ? l.t("mặc định driver", "driver default") : l.t("ghi đè", "override")
+                    let flushSrc = z.skipFlushEvery == nil ? l.t("mặc định driver", "driver default") : l.t("ghi đè", "override")
+                    Text(l.t("Driver đang chạy thực tế (GPU \(gen)):", "Driver effective settings (GPU \(gen)):"))
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(NVTheme.textPrimary)
                     Text("NVKZINK_ASYNC_PRESENT=\(zd.effectiveAsyncPresent(z.asyncPresent)) (\(asyncSrc)) · NVKZINK_SKIP_FLUSH_EVERY=\(zd.effectiveSkipFlushEvery(z.skipFlushEvery)) (\(flushSrc))")
@@ -807,7 +929,7 @@ struct PerformanceView: View {
                         .foregroundStyle(NVTheme.textSecondary)
                         .textSelection(.enabled)
                     if zd.isTuring && !zd.driverHasTuringAuto {
-                        Text(l.t("当前 libnvk_cgl.dylib 缺少 HighDelay ae20c80 提供的 Turing 默认防闪烁。可使用一键修复或更新驱动。",
+                        Text(l.t("libnvk_cgl.dylib đang cài chưa có mặc định Turing tự động (HighDelay ae20c80) — dùng nút Sửa nháy Turing hoặc cập nhật driver.",
                                "Installed libnvk_cgl.dylib predates HighDelay's Turing auto-defaults (ae20c80) — use Turing Anti-Flicker or update the driver."))
                             .font(.system(size: 11))
                             .foregroundStyle(NVTheme.warning)
@@ -819,95 +941,95 @@ struct PerformanceView: View {
                 Rectangle().fill(NVTheme.hairline).frame(height: 1)
 
                 zinkChoiceRow(
-                    title: l.t("异步提交帧（NVKZINK_ASYNC_PRESENT）", "Async Present Thread (NVKZINK_ASYNC_PRESENT)"),
-                    subtitle: l.t("设为关闭（0）可修复 Turing / 256 MB Small-BAR 的 OpenGL 闪烁；对新打开的 OpenGL 应用立即生效。", "Set Off (0) to fix OpenGL flicker on Turing / Small-BAR 256 MB; applies instantly to new OpenGL launches."),
+                    title: l.t("Đẩy khung hình bất đồng bộ (NVKZINK_ASYNC_PRESENT)", "Async Present Thread (NVKZINK_ASYNC_PRESENT)"),
+                    subtitle: l.t("Tắt (0) để sửa nháy OpenGL trên Turing / Small-BAR 256 MB; áp dụng ngay cho app OpenGL mở mới.", "Set Off (0) to fix OpenGL flicker on Turing / Small-BAR 256 MB; applies instantly to new OpenGL launches."),
                     current: z.asyncPresent,
                     key: "NVKZINK_ASYNC_PRESENT",
                     options: [
-                        (nil, turingAuto ? l.t("默认（关闭 · Turing 自动）", "Default (Off · Turing auto)") : l.t("默认（开启）", "Default (On)")),
-                        ("1", l.t("开启（1）", "On (1)")),
-                        ("0", l.t("关闭 · 防闪烁（0）", "Off · Anti-Flicker (0)"))
+                        (nil, turingAuto ? l.t("Mặc định (Tắt · Turing tự động)", "Default (Off · Turing auto)") : l.t("Mặc định (Bật)", "Default (On)")),
+                        ("1", l.t("Bật (1)", "On (1)")),
+                        ("0", l.t("Tắt · Chống nháy (0)", "Off · Anti-Flicker (0)"))
                     ]
                 )
                 Rectangle().fill(NVTheme.hairline).frame(height: 1).padding(.leading, 16)
                 zinkChoiceRow(
-                    title: l.t("Mailbox 呈现模式（NULLMOTH_PRESENT_MAILBOX）", "Mailbox Present Mode (NULLMOTH_PRESENT_MAILBOX)"),
-                    subtitle: l.t("当 OpenGL 游戏/应用撕裂或闪烁时，设为关闭（0）以启用严格的 FIFO 同步。", "Set Off (0) for strict FIFO pacing if an OpenGL app tears or flickers."),
+                    title: l.t("Chế độ trình chiếu Mailbox (NULLMOTH_PRESENT_MAILBOX)", "Mailbox Present Mode (NULLMOTH_PRESENT_MAILBOX)"),
+                    subtitle: l.t("Tắt (0) để khóa đồng bộ FIFO nghiêm ngặt khi game/app OpenGL bị xé hình hoặc nhấp nháy.", "Set Off (0) for strict FIFO pacing if an OpenGL app tears or flickers."),
                     current: z.presentMailbox,
                     key: "NULLMOTH_PRESENT_MAILBOX",
                     options: [
-                        (nil, l.t("默认（开启）", "Default (On)")),
-                        ("1", l.t("开启（1）", "On (1)")),
-                        ("0", l.t("关闭 · FIFO（0）", "Off · FIFO (0)"))
+                        (nil, l.t("Mặc định (Bật)", "Default (On)")),
+                        ("1", l.t("Bật (1)", "On (1)")),
+                        ("0", l.t("Tắt · FIFO (0)", "Off · FIFO (0)"))
                     ]
                 )
                 Rectangle().fill(NVTheme.hairline).frame(height: 1).padding(.leading, 16)
                 zinkChoiceRow(
-                    title: l.t("跳帧 Flush 周期（NVKZINK_SKIP_FLUSH_EVERY）", "Skipped-Frame Flush Interval (NVKZINK_SKIP_FLUSH_EVERY)"),
-                    subtitle: l.t("默认 16；设为 1 可每帧 flush，修复 Turing / Small-BAR 关闭 VSync 时的闪烁和卡顿（0 = 仅在 present 时提交）。", "Default 16; set 1 to flush every skipped frame (fixes Turing / Small-BAR VSync-off flicker; 0 = only on present)."),
+                    title: l.t("Chu kỳ Flush khung bỏ qua (NVKZINK_SKIP_FLUSH_EVERY)", "Skipped-Frame Flush Interval (NVKZINK_SKIP_FLUSH_EVERY)"),
+                    subtitle: l.t("Mặc định 16; đặt 1 để flush mỗi khung giúp giảm nháy/khựng OpenGL trên Turing / Small-BAR khi tắt VSync (0 = chỉ submit khi present).", "Default 16; set 1 to flush every skipped frame (fixes Turing / Small-BAR VSync-off flicker; 0 = only on present)."),
                     current: z.skipFlushEvery,
                     key: "NVKZINK_SKIP_FLUSH_EVERY",
                     options: [
-                        (nil, turingAuto ? l.t("默认（1 · Turing 自动）", "Default (1 · Turing auto)") : l.t("默认（16）", "Default (16)")),
-                        ("1", l.t("1 · Turing 防闪烁", "1 · Turing Anti-Flicker")),
+                        (nil, turingAuto ? l.t("Mặc định (1 · Turing tự động)", "Default (1 · Turing auto)") : l.t("Mặc định (16)", "Default (16)")),
+                        ("1", l.t("1 · Turing chống nháy", "1 · Turing Anti-Flicker")),
                         ("4", "4"),
                         ("8", "8"),
-                        ("16", l.t("16 · 批量提交", "16 · Batched")),
-                        ("0", l.t("0 · 仅在呈现时提交", "0 · On Present Only"))
+                        ("16", l.t("16 · Gom batch", "16 · Batched")),
+                        ("0", l.t("0 · Chỉ khi present", "0 · On Present Only"))
                     ]
                 )
                 Rectangle().fill(NVTheme.hairline).frame(height: 1).padding(.leading, 16)
                 zinkChoiceRow(
-                    title: l.t("Mesa OpenGL 多线程（NVKZINK_GLTHREAD）", "Mesa OpenGL glthread (NVKZINK_GLTHREAD)"),
-                    subtitle: l.t("开启（1）可将 OpenGL 命令提交移到工作线程，提高 Minecraft 等 OpenGL 游戏帧率。", "On (1) offloads OpenGL command dispatch to a worker thread for higher Minecraft/GL FPS."),
+                    title: l.t("Đa luồng OpenGL Mesa (NVKZINK_GLTHREAD)", "Mesa OpenGL glthread (NVKZINK_GLTHREAD)"),
+                    subtitle: l.t("Bật (1) tách luồng dựng lệnh OpenGL giúp tăng FPS Minecraft & game OpenGL.", "On (1) offloads OpenGL command dispatch to a worker thread for higher Minecraft/GL FPS."),
                     current: z.glthread,
                     key: "NVKZINK_GLTHREAD",
                     options: [
-                        (nil, l.t("默认（关闭）", "Default (Off)")),
-                        ("1", l.t("开启（1）", "On (1)")),
-                        ("0", l.t("关闭（0）", "Off (0)"))
+                        (nil, l.t("Mặc định (Tắt)", "Default (Off)")),
+                        ("1", l.t("Bật (1)", "On (1)")),
+                        ("0", l.t("Tắt (0)", "Off (0)"))
                     ]
                 )
                 Rectangle().fill(NVTheme.hairline).frame(height: 1).padding(.leading, 16)
                 zinkChoiceRow(
-                    title: l.t("Mesa GL 无错误上下文（NVKZINK_NO_ERROR）", "Mesa GL No-Error Context (NVKZINK_NO_ERROR)"),
-                    subtitle: l.t("开启（1）会创建 Mesa no-error OpenGL 上下文，降低游戏和模拟器的 CPU 校验开销。", "On (1) creates Mesa no-error OpenGL contexts to cut CPU validation overhead in games."),
+                    title: l.t("Bỏ kiểm tra lỗi GL thừa (NVKZINK_NO_ERROR)", "Mesa GL No-Error Context (NVKZINK_NO_ERROR)"),
+                    subtitle: l.t("Bật (1) tạo ngữ cảnh OpenGL no-error giảm overhead CPU cho game (Minecraft / emulators).", "On (1) creates Mesa no-error OpenGL contexts to cut CPU validation overhead in games."),
                     current: z.noError,
                     key: "NVKZINK_NO_ERROR",
                     options: [
-                        (nil, l.t("默认（关闭）", "Default (Off)")),
-                        ("1", l.t("开启（1）", "On (1)")),
-                        ("0", l.t("关闭（0）", "Off (0)"))
+                        (nil, l.t("Mặc định (Tắt)", "Default (Off)")),
+                        ("1", l.t("Bật (1)", "On (1)")),
+                        ("0", l.t("Tắt (0)", "Off (0)"))
                     ]
                 )
                 Rectangle().fill(NVTheme.hairline).frame(height: 1).padding(.leading, 16)
                 zinkChoiceRow(
-                    title: l.t("Zink 呈现路径（NVKZINK_PRESENT）", "Zink Present Path (NVKZINK_PRESENT)"),
-                    subtitle: l.t("auto = 自动选择最快的原生 CAMetalLayer 路径；cpu = Small-BAR 显卡上最安全的回退路径。", "auto = native CAMetalLayer VRAM copies; cpu = safest fallback on Small-BAR cards."),
+                    title: l.t("Đường xuất hình Zink (NVKZINK_PRESENT)", "Zink Present Path (NVKZINK_PRESENT)"),
+                    subtitle: l.t("auto = tự chọn đường native CAMetalLayer nhanh nhất; cpu = đường dự phòng an toàn tối đa cho Small-BAR.", "auto = native CAMetalLayer VRAM copies; cpu = safest fallback on Small-BAR cards."),
                     current: z.presentMode,
                     key: "NVKZINK_PRESENT",
                     options: [
-                        (nil, l.t("默认（auto）", "Default (auto)")),
-                        ("native", l.t("原生（native）", "native")),
-                        ("gpu", l.t("GPU 路径（gpu）", "gpu")),
-                        ("cpu", l.t("CPU 路径（cpu）", "cpu"))
+                        (nil, l.t("Mặc định (auto)", "Default (auto)")),
+                        ("native", l.catalog("native")),
+                        ("gpu", l.catalog("gpu")),
+                        ("cpu", l.catalog("cpu"))
                     ]
                 )
                 Rectangle().fill(NVTheme.hairline).frame(height: 1).padding(.leading, 16)
                 zinkChoiceRow(
-                    title: l.t("OBS 与 Blackwell 采集兼容（NVKZINK_OBS_COMPAT）", "OBS & Blackwell Capture Compat (NVKZINK_OBS_COMPAT)"),
-                    subtitle: l.t("在向 OBS 等外部程序发布帧之前等待 GPU 完成（兼容 RTX 50 Blackwell）。", "Waits for GPU completion before external frame publication (OBS & Blackwell compatibility)."),
+                    title: l.t("Tương thích OBS & Blackwell (NVKZINK_OBS_COMPAT)", "OBS & Blackwell Capture Compat (NVKZINK_OBS_COMPAT)"),
+                    subtitle: l.t("Đồng bộ hoàn tất GPU trước khi xuất khung hình ngoài cho OBS và các dòng RTX 50 Blackwell.", "Waits for GPU completion before external frame publication (OBS & Blackwell compatibility)."),
                     current: z.obsCompat,
                     key: "NVKZINK_OBS_COMPAT",
                     options: [
-                        (nil, l.t("默认（Auto）", "Default (Auto)")),
-                        ("1", l.t("开启（1）", "On (1)")),
-                        ("0", l.t("关闭（0）", "Off (0)"))
+                        (nil, l.t("Mặc định (Auto)", "Default (Auto)")),
+                        ("1", l.t("Bật (1)", "On (1)")),
+                        ("0", l.t("Tắt (0)", "Off (0)"))
                     ]
                 )
                 Rectangle().fill(NVTheme.hairline).frame(height: 1)
                 HStack(alignment: .center, spacing: 10) {
-                    Text(l.t("覆盖项（launchctl setenv）对新打开的应用生效。请完全退出并重新打开 Minecraft 启动器，或将变量粘贴到 Prism、MultiMC 或 ATLauncher 的环境变量设置中。",
+                    Text(l.t("Ghi đè (launchctl setenv) chỉ ăn vào app mở MỚI. Minecraft: Quit hẳn launcher rồi mở lại, hoặc dán env vào mục Environment Variables của Prism / MultiMC / ATLauncher.",
                            "Overrides (launchctl setenv) reach only NEWLY launched apps. Minecraft: fully quit and reopen the launcher, or paste the env into Prism / MultiMC / ATLauncher Environment Variables."))
                         .font(.system(size: 11))
                         .foregroundStyle(NVTheme.textTertiary)
@@ -916,7 +1038,7 @@ struct PerformanceView: View {
                     Button {
                         viewModel.copyZinkEnvForLaunchers()
                     } label: {
-                        Label(l.t("复制启动器环境变量", "Copy env for launcher"), systemImage: "doc.on.doc")
+                        Label(l.t("Copy env cho launcher", "Copy env for launcher"), systemImage: "doc.on.doc")
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(NVTheme.textPrimary)
                             .padding(.horizontal, 10)
@@ -929,7 +1051,7 @@ struct PerformanceView: View {
                         Button {
                             Task { await viewModel.resetLiveZinkDefaults() }
                         } label: {
-                            Text(l.t("恢复 Zink 默认值", "Reset Zink Defaults"))
+                            Text(l.t("Khôi phục mặc định Zink", "Reset Zink Defaults"))
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(NVTheme.textPrimary)
                                 .padding(.horizontal, 10)
@@ -944,6 +1066,7 @@ struct PerformanceView: View {
                 .padding(.vertical, 10)
             }
         }
+        .disabled(available.isEmpty)
     }
 
     private func zinkChoiceRow(
@@ -959,7 +1082,7 @@ struct PerformanceView: View {
                     Text(title)
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(NVTheme.textPrimary)
-                    StatusPill(text: l.t("立即生效", "Instant"), tone: current == nil ? .neutral : .positive)
+                    StatusPill(text: l.t("Áp dụng ngay", "Instant"), tone: current == nil ? .neutral : .positive)
                 }
                 Text(subtitle)
                     .font(.system(size: 11.5))
@@ -979,6 +1102,8 @@ struct PerformanceView: View {
             }
             .labelsHidden()
             .frame(width: 175)
+            .disabled(viewModel.driver?.zinkKeys.contains(key) != true)
+            .accessibilityLabel(title)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
@@ -991,7 +1116,7 @@ struct PerformanceView: View {
                     Text(title)
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(NVTheme.textPrimary)
-                    StatusPill(text: l.t("立即生效", "Instant"), tone: .positive)
+                    StatusPill(text: l.t("Áp dụng ngay", "Instant"), tone: .positive)
                 }
                 Text(subtitle)
                     .font(.system(size: 11.5))
@@ -1026,25 +1151,25 @@ struct PerformanceView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     if !viewModel.gpuInfo.hasTensorCores {
-                        StatusPill(text: l.t("GTX · 无 Tensor/RT 核心", "GTX · No Tensor/RT Cores"), tone: .neutral)
+                        StatusPill(text: l.t("GTX · Không có Tensor/RT Core", "GTX · No Tensor/RT Cores"), tone: .neutral)
                     } else if viewModel.gpuInfo.dlssInstalled {
                         StatusPill(text: dlssCapabilityLabel, tone: .positive)
                     } else {
                         StatusPill(
-                            text: l.t("RTX 支持 DLSS · 未安装 /Library/NullMoth/dlss", "DLSS Supported · /Library/NullMoth/dlss Missing"),
+                            text: l.t("RTX hỗ trợ DLSS · Chưa cài /Library/NullMoth/dlss", "DLSS Supported · /Library/NullMoth/dlss Missing"),
                             tone: .warning
                         )
-                        .help(l.t("在驱动安装目录中运行：sudo ./install.sh --dlss=yes", "Run inside your driver installer folder: sudo ./install.sh --dlss=yes"))
+                        .help(l.t("Chạy trong thư mục bộ cài driver: sudo ./install.sh --dlss=yes", "Run inside your driver installer folder: sudo ./install.sh --dlss=yes"))
                     }
                     StatusPill(
                         text: viewModel.gpuInfo.supportsRaytracing
-                            ? l.t("Metal BVH RT：可用", "Metal BVH RT: Ready")
-                            : l.t("Metal RT：不可用", "Metal RT: Unavailable"),
+                            ? l.t("Metal BVH RT: Sẵn sàng", "Metal BVH RT: Ready")
+                            : l.t("Metal RT: Không hỗ trợ", "Metal RT: Unavailable"),
                         tone: viewModel.gpuInfo.supportsRaytracing ? .neutral : .warning
                     )
                 }
                 Text(l.t(
-                    "打开实时 3D 场景，直接验证 NVIDIA DLSS 4 分屏升采样以及 Metal BVH 光线追踪反射和阴影。",
+                    "Mở cảnh 3D thời gian thực kiểm chứng trực tiếp NVIDIA DLSS 4 (chia đôi màn hình) và phản chiếu/bóng đổ Metal BVH Ray Tracing.",
                     "Launch live 3D showcase to verify NVIDIA DLSS 4 split-screen upscaling and real Metal BVH Ray Tracing reflections & shadows."
                 ))
                     .font(.system(size: 11.5))
@@ -1060,7 +1185,7 @@ struct PerformanceView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "sparkles")
                             .font(.system(size: 11, weight: .semibold))
-                        Text(l.testDLSS)
+                        Text(l.t("Test DLSS 4", "Test DLSS 4"))
                             .font(.system(size: 12, weight: .semibold))
                     }
                     .foregroundStyle(NVTheme.accent)
@@ -1080,7 +1205,7 @@ struct PerformanceView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "rays")
                             .font(.system(size: 11, weight: .medium))
-                        Text(l.testRayTracing)
+                        Text(l.t("Test Ray Tracing", "Test Ray Tracing"))
                             .font(.system(size: 12, weight: .medium))
                     }
                     .foregroundStyle(NVTheme.textPrimary)
@@ -1126,12 +1251,12 @@ private struct LivePrezeroSysctlRow: View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 7) {
-                    Text(l.t("预清零显存池（debug.nvrmfb_vram_prezero）", "VRAM Pre-Zero Pool (debug.nvrmfb_vram_prezero)"))
+                    Text(l.t("Pool Pre-Zero VRAM (debug.nvrmfb_vram_prezero)", "VRAM Pre-Zero Pool (debug.nvrmfb_vram_prezero)"))
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(NVTheme.textPrimary)
-                    StatusPill(text: l.t("立即生效", "Instant"), tone: .positive)
+                    StatusPill(text: l.t("Áp dụng ngay", "Instant"), tone: .positive)
                 }
-                Text(l.t("开启（1）= 后台预先清零 VRAM 表面（v3.4+），让 surface 分配立即完成\(statsText)。", "On (1) = background VRAM surface pre-zeroing (v3.4+) for instant allocations\(statsText)."))
+                Text(l.t("Bật (1) = xóa trắng sẵn bề mặt VRAM chạy ngầm (v3.4+) giúp cấp phát surface tức thì\(statsText).", "On (1) = background VRAM surface pre-zeroing (v3.4+) for instant allocations\(statsText)."))
                     .font(.system(size: 11.5))
                     .foregroundStyle(NVTheme.textSecondary)
             }
