@@ -130,6 +130,8 @@ public enum ChineseStrings {
         "Power": "功耗",
         "Memory & Kernel Health": "内存与内核健康",
         "Mapped VRAM (NVRMFB)": "已映射 VRAM（NVRMFB）",
+        "Mapped VRAM": "已映射 VRAM",
+        "VRAM the display driver has mapped through BAR1 for windows and the desktop, against the driver's limit. Not the card's total VRAM use.": "显示驱动通过 BAR1 为窗口和桌面映射的 VRAM，以及驱动的上限。这不是显卡的 VRAM 总用量。",
         "NVRM Wired RAM (white = peak)": "NVRM 锁定内存（白线为峰值）",
         "Avg Flip": "平均翻转延迟",
         "Timeouts": "GPU 超时",

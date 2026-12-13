@@ -565,11 +565,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         mItem.isEnabled = false
         menu.addItem(mItem)
 
-        let vramStr = !agentKernel.hasVRAMReading ? "— VRAM" : agentKernel.vramBudgetBytes > 0
-            ? String(format: "%.0f / %.0f MiB VRAM", agentKernel.vramMappedMiB, agentKernel.vramBudgetMiB)
-            : String(format: "%.0f MiB VRAM", agentKernel.vramMappedMiB)
+        let mappedVRAM = !agentKernel.hasVRAMReading ? "—" : agentKernel.vramBudgetBytes > 0
+            ? String(format: "%.0f / %.0f MiB", agentKernel.vramMappedMiB, agentKernel.vramBudgetMiB)
+            : String(format: "%.0f MiB", agentKernel.vramMappedMiB)
         let wired = agentKernel.hasWiredReading ? String(format: "%.0f MiB", agentKernel.wiredMiB) : "—"
-        let kLine = "\(vramStr)  ·  \(l10n.t("RAM Wired", "Wired")) \(wired)"
+        let kLine = "\(l10n.t("VRAM đã ánh xạ", "Mapped VRAM")) \(mappedVRAM)  ·  \(l10n.t("RAM Wired", "Wired")) \(wired)"
         let kItem = NSMenuItem(title: kLine, action: nil, keyEquivalent: "")
         kItem.isEnabled = false
         menu.addItem(kItem)

@@ -58,7 +58,7 @@ In **3D & Performance**, press **⌘F** to search both Basic and Advanced settin
 The three gauges show **GPU temperature, power draw and core load**. Switch the chart between temperature, watts, utilization and wired RAM to see the last 60 samples. A dash or a gap means a reading was unavailable.
 
 - **GPU details** include the architecture, driver version, BAR1 size, power state, graphics and memory clocks, fan speed, throttling and NVENC/NVDEC activity when available.
-- **Memory** shows physical VRAM separately from Metal’s recommended working set. In the preview above, the card has 6,144 MB of VRAM and Metal recommends 4,360 MB per app. The memory panel also tracks mapped VRAM, wired system RAM, swap, display flip latency and GPU timeouts.
+- **Memory** shows physical VRAM separately from Metal’s recommended working set. In the preview above, the card has 6,144 MB of VRAM and Metal recommends 4,360 MB per app. The memory panel also tracks mapped VRAM (what the display driver has mapped through BAR1, against its own limit, not total VRAM use), wired system RAM, swap, display flip latency and GPU timeouts.
 - **Sensors** use the bundled `nvmtl-smi` helper for detailed readings. NVControl also reads the counters available through IOKit when the helper cannot supply a value.
 
 Close the window to leave the menu bar monitor running. Its menu shows current readings, opens the control panel and launches either graphics test. Choose **Quit NVControl** to stop the monitor.

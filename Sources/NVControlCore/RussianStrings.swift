@@ -130,6 +130,8 @@ public enum RussianStrings {
         "Power": "Мощность",
         "Memory & Kernel Health": "Память и состояние ядра",
         "Mapped VRAM (NVRMFB)": "Отображённая VRAM (NVRMFB)",
+        "Mapped VRAM": "Отображённая VRAM",
+        "VRAM the display driver has mapped through BAR1 for windows and the desktop, against the driver's limit. Not the card's total VRAM use.": "VRAM, которую драйвер дисплея отобразил через BAR1 для окон и рабочего стола, относительно лимита драйвера. Это не общий расход VRAM видеокарты.",
         "NVRM Wired RAM (white = peak)": "Закреплённая ОЗУ NVRM (белым показан пик)",
         "Avg Flip": "Среднее время смены кадра",
         "Timeouts": "Тайм-ауты",
