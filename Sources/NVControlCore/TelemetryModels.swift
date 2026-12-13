@@ -258,9 +258,13 @@ public struct GpuHardwareInfo: Equatable, Sendable {
     public var dlssHasRayReconstruction: Bool = false
     public var dlssHasFrameGen: Bool = false
 
+    /// NullMoth publishes ReBAR as off when BAR1 is 256 MB or smaller.
+    /// Extended apertures do not have to cover the card's full physical VRAM,
+    /// so comparing BAR1 with VRAM misclassifies cards such as the 10 GB
+    /// RTX 3080, whose verified large aperture is 8 GB.
     public var isSmallBar: Bool {
-        guard let bar1 = bar1SizeMB, bar1 > 0, vramMB > 0 else { return false }
-        return bar1 < vramMB
+        guard let bar1 = bar1SizeMB else { return false }
+        return bar1 > 0 && bar1 <= 256
     }
 
     /// Best available VRAM size: driver-reported total, else the Metal working set.
