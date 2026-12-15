@@ -97,7 +97,12 @@ public enum RussianStrings {
         // Overview
         "GTX · No Tensor/RT": "GTX · Нет ядер Tensor и RT",
         "NGX DLSS Not Installed · How to Enable": "NGX DLSS не установлен · Как включить",
-        "Small-BAR · Safe Mode": "Small-BAR · Безопасный режим",
+        "ReBAR active · Driver expanded {0}": "ReBAR активен · Драйвер расширил окно {0}",
+        "ReBAR active": "ReBAR активен",
+        "Maximum BAR1 window {0}": "Максимальный размер окна BAR1 {0}",
+        "ReBAR support not detected": "Поддержка ReBAR не обнаружена",
+        "ReBAR supported": "ReBAR поддерживается",
+        "ReBAR state unknown": "Статус ReBAR неизвестен",
         "BVH Ray Tracing": "Трассировка лучей BVH",
         "Live Hardware Verification:": "Проверка оборудования",
         "Test DLSS 4": "Тест DLSS 4",

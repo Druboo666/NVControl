@@ -241,6 +241,55 @@ public struct NullMothGameModeStatus: Equatable, Sendable {
     }
 }
 
+public struct Bar1Info: Equatable, Sendable {
+    public enum RuntimeState: String, Sendable {
+        case active, supported, unavailable, unknown
+    }
+
+    public enum FirmwareState: String, Sendable {
+        case enabled = "on"
+        case disabled = "off"
+        case unavailable = "none"
+        case unknown
+    }
+
+    // NVRM can resize BAR1 after firmware handoff. Only the live window
+    // determines how much memory the application's presets can map.
+    public var sizeMB: Int?
+    public var firmwareState: FirmwareState = .unknown
+    public var firmwareMB: Int?
+    public var maximumMB: Int?
+    public var hasRebarCapability: Bool?
+
+    private static let smallWindowLimitMB = 256
+
+    var isSmall: Bool {
+        guard let sizeMB else { return false }
+        return sizeMB > 0 && sizeMB <= Self.smallWindowLimitMB
+    }
+
+    public var runtimeState: RuntimeState {
+        guard let hasRebarCapability else { return .unknown }
+        guard hasRebarCapability else { return .unavailable }
+        guard let sizeMB, sizeMB > Self.smallWindowLimitMB else { return .supported }
+        return .active
+    }
+
+    public var driverExpansion: String? {
+        guard runtimeState == .active, let firmwareMB, let sizeMB, firmwareMB < sizeMB,
+              let before = Self.formatSize(firmwareMB), let after = sizeLabel else { return nil }
+        return "\(before) → \(after)"
+    }
+
+    public var sizeLabel: String? { Self.formatSize(sizeMB) }
+    public var maximumLabel: String? { Self.formatSize(maximumMB) }
+
+    private static func formatSize(_ mb: Int?) -> String? {
+        guard let mb, mb > 0 else { return nil }
+        return mb.isMultiple(of: 1024) ? "\(mb / 1024) GiB" : "\(mb) MiB"
+    }
+}
+
 public struct GpuHardwareInfo: Equatable, Sendable {
     public var name: String = "NVIDIA GPU"
     public var architecture: GpuArchitecture = .unknown
@@ -248,7 +297,11 @@ public struct GpuHardwareInfo: Equatable, Sendable {
     public var recommendedVramMB: Int = 0
     /// Physical VRAM reported by the driver in the IORegistry (VRAM,totalMB / vramTotalBytes).
     public var totalVramMB: Int = 0
-    public var bar1SizeMB: Int? = nil
+    public var bar1 = Bar1Info()
+    public var bar1SizeMB: Int? {
+        get { bar1.sizeMB }
+        set { bar1.sizeMB = newValue }
+    }
     public var hasTensorCores: Bool = true
     public var hasUnifiedMemory: Bool = false
     public var metalDetected: Bool = false
@@ -258,14 +311,8 @@ public struct GpuHardwareInfo: Equatable, Sendable {
     public var dlssHasRayReconstruction: Bool = false
     public var dlssHasFrameGen: Bool = false
 
-    /// NullMoth publishes ReBAR as off when BAR1 is 256 MB or smaller.
-    /// Extended apertures do not have to cover the card's full physical VRAM,
-    /// so comparing BAR1 with VRAM misclassifies cards such as the 10 GB
-    /// RTX 3080, whose verified large aperture is 8 GB.
-    public var isSmallBar: Bool {
-        guard let bar1 = bar1SizeMB else { return false }
-        return bar1 > 0 && bar1 <= 256
-    }
+    /// Budget guard for presets. An aperture alone cannot establish firmware ReBAR state.
+    public var isSmallBar: Bool { bar1.isSmall }
 
     /// Best available VRAM size: driver-reported total, else the Metal working set.
     public var vramMB: Int {

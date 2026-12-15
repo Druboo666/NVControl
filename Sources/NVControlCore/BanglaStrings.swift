@@ -101,7 +101,12 @@ public enum BanglaStrings {
         // Overview
         "GTX · No Tensor/RT": "GTX · Tensor/RT নেই",
         "NGX DLSS Not Installed · How to Enable": "NGX DLSS ইনস্টল নেই · চালুর উপায়",
-        "Small-BAR · Safe Mode": "Small-BAR · নিরাপদ মোড",
+        "ReBAR active · Driver expanded {0}": "ReBAR সক্রিয় · ড্রাইভার উইন্ডো বাড়িয়েছে {0}",
+        "ReBAR active": "ReBAR সক্রিয়",
+        "Maximum BAR1 window {0}": "BAR1 উইন্ডোর সর্বোচ্চ আকার {0}",
+        "ReBAR support not detected": "ReBAR সমর্থন শনাক্ত করা যায়নি",
+        "ReBAR supported": "ReBAR সমর্থিত",
+        "ReBAR state unknown": "ReBAR-এর অবস্থা অজানা",
         "BVH Ray Tracing": "BVH Ray Tracing",
         "Live Hardware Verification:": "লাইভ হার্ডওয়্যার যাচাই:",
         "Test DLSS 4": "DLSS 4 পরীক্ষা",

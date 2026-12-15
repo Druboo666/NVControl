@@ -78,14 +78,6 @@ struct DashboardView: View {
                         }
                     }
 
-                    if viewModel.gpuInfo.isSmallBar {
-                        StatusPill(
-                            text: l.t("Small-BAR · An toàn", "Small-BAR · Safe Mode"),
-                            tone: .warning,
-                            icon: "exclamationmark.shield"
-                        )
-                    }
-
                     if viewModel.gpuInfo.supportsRaytracing {
                         StatusPill(text: l.t("Ray Tracing BVH", "BVH Ray Tracing"), tone: .neutral, icon: "rays")
                     }
@@ -544,7 +536,7 @@ private struct DashboardHeroSummaryLine: View {
 
     var body: some View {
         let l = viewModel.l10n
-        let line: String = {
+        let details: String = {
             var parts: [String] = []
             if let chip = viewModel.gpuInfo.chipCodename {
                 parts.append(chip)
@@ -555,10 +547,6 @@ private struct DashboardHeroSummaryLine: View {
             }
             if viewModel.gpuInfo.recommendedVramMB > 0 {
                 parts.append("Metal \(viewModel.gpuInfo.recommendedVramMB) MB")
-            }
-            if let bar1 = viewModel.gpuInfo.bar1SizeMB {
-                let barLabel = bar1 >= 1024 ? "\(bar1 / 1024) GB" : "\(bar1) MB"
-                parts.append(viewModel.gpuInfo.isSmallBar ? "BAR1 \(barLabel) (Small-BAR)" : "BAR1 \(barLabel) (Full ReBAR)")
             }
             if let limit = viewModel.smi.powerLimitEnforcedW {
                 parts.append(String(format: "%.0f W TGP", limit))
@@ -574,13 +562,28 @@ private struct DashboardHeroSummaryLine: View {
             return parts.joined(separator: "  ·  ")
         }()
 
-        Text(line)
-            .font(.system(size: 11.5))
-            .foregroundStyle(NVTheme.textSecondary)
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
-            .help(l.t("Metal = recommendedMaxWorkingSetSize: mức bộ nhớ Metal khuyến nghị cho một ứng dụng, không phải tổng VRAM",
-                      "Metal = recommendedMaxWorkingSetSize: the memory Metal recommends one app stay within, not the card's total VRAM"))
+        let bar = viewModel.gpuInfo.bar1
+        let summary = l.bar1Summary(bar)
+        let barText = Text(summary).foregroundStyle(bar.runtimeState == .active ? NVTheme.accent : NVTheme.textSecondary)
+        let metalHelp = l.t("Metal = recommendedMaxWorkingSetSize: mức bộ nhớ Metal khuyến nghị cho một ứng dụng, không phải tổng VRAM",
+                            "Metal = recommendedMaxWorkingSetSize: the memory Metal recommends one app stay within, not the card's total VRAM")
+        let barHelp = bar.maximumLabel.map { l.t("BAR1 tối đa \($0)", "Maximum BAR1 window \($0)") }
+
+        Group {
+            if summary.isEmpty {
+                Text(details)
+            } else if details.isEmpty {
+                barText
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    Text("\(details)  ·  \(barText)").fixedSize()
+                    Text("\(details)\n\(barText)").fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .font(.system(size: 11.5))
+        .foregroundStyle(NVTheme.textSecondary)
+        .help([metalHelp, barHelp].compactMap { $0 }.joined(separator: "\n"))
     }
 }
 

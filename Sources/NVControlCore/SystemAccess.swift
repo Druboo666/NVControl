@@ -370,7 +370,7 @@ public enum SystemAccess {
             let clean = sizePart.hasPrefix("0x") || sizePart.hasPrefix("0X")
                 ? String(sizePart.dropFirst(2))
                 : sizePart
-            if let bytes = UInt64(clean, radix: 16), bytes > 0 {
+            if let bytes = UInt64(clean, radix: 16), bytes >= 1024 * 1024 {
                 return Int(bytes / (1024 * 1024))
             }
         }
@@ -382,11 +382,38 @@ public enum SystemAccess {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, matching)
         guard service != IO_OBJECT_NULL else { return nil }
         defer { IOObjectRelease(service) }
-        guard let prop = IORegistryEntryCreateCFProperty(service, "nvrm-bars" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue(),
-              let str = prop as? String else {
-            return nil
+        var id: UInt64 = 0
+        guard IORegistryEntryGetRegistryEntryID(service, &id) == KERN_SUCCESS else { return nil }
+        return readGpuMemory(registryID: id).bar1.sizeMB
+    }
+
+    static func readBar1Info(property: (String) -> Any?) -> Bar1Info {
+        func positiveNumber(_ raw: Any?) -> Int? {
+            guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  let value = Int(exactly: number), value > 0 else { return nil }
+            return value
         }
-        return parseBar1SizeMB(fromNvrmBars: str)
+
+        let profile = property("nvrm-gpu-profile") as? [String: Any]
+        let offsets = property("Capability Offsets") as? [String: Any]
+        let state = (property("nvrm-rebar") as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var info = Bar1Info()
+        // Older drivers expose the live size only in the PCI profile or NVRM's BAR table.
+        info.sizeMB = positiveNumber(property("nvrm-bar1-mb"))
+            ?? positiveNumber(profile?["bar1-mb"])
+            ?? (property("nvrm-bars") as? String).flatMap(parseBar1SizeMB(fromNvrmBars:))
+        info.firmwareState = state.flatMap(Bar1Info.FirmwareState.init(rawValue:)) ?? .unknown
+        info.firmwareMB = positiveNumber(property("nvrm-bar1-firmware-mb"))
+        info.maximumMB = positiveNumber(property("nvrm-rebar-max-mb"))
+        switch info.firmwareState {
+        case .enabled, .disabled: info.hasRebarCapability = true
+        case .unavailable: info.hasRebarCapability = false
+        case .unknown:
+            if positiveNumber(offsets?["ResizableBAR"]) != nil || info.maximumMB != nil {
+                info.hasRebarCapability = true
+            }
+        }
+        return info
     }
 
     static func totalVramMB(totalMB: NSNumber?, totalBytes: NSNumber?, statisticsBytes: NSNumber?) -> Int? {
@@ -400,20 +427,21 @@ public enum SystemAccess {
 
     /// NVAccel and NVRM are sibling services on the same PCI device. Tie both
     /// readings to Metal's registry ID even when service enumeration order differs.
-    static func readGpuMemory(registryID: UInt64) -> (totalMB: Int?, bar1MB: Int?) {
-        guard registryID != 0, let matching = IORegistryEntryIDMatching(registryID) else { return (nil, nil) }
+    static func readGpuMemory(registryID: UInt64) -> (totalMB: Int?, bar1: Bar1Info) {
+        let missing = (nil as Int?, Bar1Info())
+        guard registryID != 0, let matching = IORegistryEntryIDMatching(registryID) else { return missing }
         let accelerator = IOServiceGetMatchingService(kIOMainPortDefault, matching)
-        guard accelerator != IO_OBJECT_NULL else { return (nil, nil) }
+        guard accelerator != IO_OBJECT_NULL else { return missing }
         defer { IOObjectRelease(accelerator) }
         guard IOObjectConformsTo(accelerator, "NVAccel") != 0 ||
-              IOObjectConformsTo(accelerator, "NVRM") != 0 else { return (nil, nil) }
+              IOObjectConformsTo(accelerator, "NVRM") != 0 else { return missing }
 
         var pci: io_registry_entry_t = 0
         guard IORegistryEntryGetParentEntry(accelerator, kIOServicePlane, &pci) == KERN_SUCCESS else {
-            return (nil, nil)
+            return missing
         }
         defer { IOObjectRelease(pci) }
-        guard IOObjectConformsTo(pci, "IOPCIDevice") != 0 else { return (nil, nil) }
+        guard IOObjectConformsTo(pci, "IOPCIDevice") != 0 else { return missing }
 
         func property(_ key: String) -> Any? {
             IORegistryEntrySearchCFProperty(pci, kIOServicePlane, key as CFString, kCFAllocatorDefault,
@@ -424,8 +452,7 @@ public enum SystemAccess {
         let total = totalVramMB(totalMB: property("VRAM,totalMB") as? NSNumber,
                                 totalBytes: property("VRAM,totalsize") as? NSNumber,
                                 statisticsBytes: stats?["vramTotalBytes"] as? NSNumber)
-        let bars = property("nvrm-bars") as? String
-        return (total, bars.flatMap(parseBar1SizeMB(fromNvrmBars:)))
+        return (total, readBar1Info(property: property))
     }
 
     static let versionPath = "/Library/NullMoth/driver-version"
@@ -514,7 +541,7 @@ public enum SystemAccess {
             info.hasTensorCores = nvidia != nil && GpuArchitecture.detectHasTensorCores(from: dev.name)
             info.recommendedVramMB = Int(dev.recommendedMaxWorkingSetSize / (1024 * 1024))
             let memory = readGpuMemory(registryID: dev.registryID)
-            info.bar1SizeMB = memory.bar1MB
+            info.bar1 = memory.bar1
             info.totalVramMB = memory.totalMB ?? 0
             info.hasUnifiedMemory = dev.hasUnifiedMemory
             info.metalDetected = true
@@ -1273,7 +1300,12 @@ public enum SystemAccess {
             "Driver Package Version: \(readDriverVersion() ?? "unknown")",
             "VRAM: \(gpu.totalVramMB > 0 ? "\(gpu.totalVramMB) MB" : "unknown")",
             "Metal Working Set: \(gpu.recommendedVramMB) MB (detected=\(gpu.metalDetected), tensorCores=\(gpu.hasTensorCores))",
-            "BAR1 Aperture: \(gpu.bar1SizeMB.map { "\($0) MB (\(gpu.isSmallBar ? "Small-BAR" : "Full-BAR"))" } ?? "unknown")",
+            "BAR1 Aperture: \(gpu.bar1.sizeLabel ?? "unknown")",
+            "ReBAR (runtime): \(gpu.bar1.runtimeState.rawValue)",
+            "ReBAR capability: \(gpu.bar1.hasRebarCapability.map { $0 ? "yes" : "no" } ?? "unknown")",
+            "ReBAR (firmware): \(gpu.bar1.firmwareState.rawValue)",
+            "BAR1 (firmware): \(gpu.bar1.firmwareMB.map { "\($0) MiB" } ?? "unknown")",
+            "ReBAR maximum: \(gpu.bar1.maximumMB.map { "\($0) MiB" } ?? "unknown")",
             ""
         ]
 
