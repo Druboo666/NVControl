@@ -97,7 +97,12 @@ public enum ChineseStrings {
         // Overview
         "GTX · No Tensor/RT": "GTX · 无 Tensor/RT",
         "NGX DLSS Not Installed · How to Enable": "未安装 NGX DLSS · 查看启用方法",
-        "Small-BAR · Safe Mode": "Small-BAR · 安全模式",
+        "ReBAR active · Driver expanded {0}": "ReBAR 已生效 · 驱动扩容 {0}",
+        "ReBAR active": "ReBAR 已生效",
+        "Maximum BAR1 window {0}": "BAR1 硬件上限 {0}",
+        "ReBAR support not detected": "未检测到 ReBAR 支持",
+        "ReBAR supported": "支持 ReBAR",
+        "ReBAR state unknown": "ReBAR 状态未知",
         "BVH Ray Tracing": "BVH 光线追踪",
         "Live Hardware Verification:": "实时硬件验证 DLSS 4 与光线追踪：",
         "Test DLSS 4": "测试 DLSS 4",

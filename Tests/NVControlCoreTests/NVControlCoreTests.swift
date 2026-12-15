@@ -450,7 +450,8 @@ final class NVControlCoreTests: XCTestCase {
     func testGpuMemoryUsesOnlySelectedDeviceAndValidSizes() {
         let missing = SystemAccess.readGpuMemory(registryID: 0)
         XCTAssertNil(missing.totalMB)
-        XCTAssertNil(missing.bar1MB)
+        XCTAssertNil(missing.bar1.sizeMB)
+        XCTAssertEqual(missing.bar1.firmwareState, .unknown)
         let bytes = NSNumber(value: 12 * 1024 * 1024 * 1024)
         XCTAssertEqual(SystemAccess.totalVramMB(totalMB: 8192, totalBytes: bytes, statisticsBytes: nil), 8192)
         XCTAssertEqual(SystemAccess.totalVramMB(totalMB: 0, totalBytes: bytes, statisticsBytes: nil), 12288)
@@ -485,6 +486,119 @@ final class NVControlCoreTests: XCTestCase {
 
         gpu.bar1SizeMB = nil
         XCTAssertFalse(gpu.isSmallBar)
+    }
+
+    func testQuadroLegacyBarTableDoesNotImplyFirmwareState() {
+        var gpu = GpuHardwareInfo()
+        gpu.name = "Quadro RTX 5000"
+        gpu.architecture = GpuArchitecture.detect(from: gpu.name)
+        gpu.totalVramMB = 8192
+        gpu.recommendedVramMB = 5816
+        gpu.bar1 = SystemAccess.readBar1Info { key in
+            key == "nvrm-bars" ? "bar1@0x14:0x80000000+0x10000000" : nil
+        }
+        XCTAssertEqual(gpu.bar1.sizeLabel, "256 MiB")
+        XCTAssertNil(gpu.bar1.hasRebarCapability)
+        XCTAssertEqual(gpu.bar1.runtimeState, .unknown)
+        XCTAssertNil(gpu.bar1.driverExpansion)
+        XCTAssertEqual(gpu.bar1.firmwareState, .unknown)
+        XCTAssertTrue(gpu.isSmallBar)
+        let presets = DriverPresets.all(for: gpu.architecture, isSmallBar: gpu.isSmallBar)
+        XCTAssertEqual(presets[0].values["shared-vram-budget"] ?? nil, "256")
+
+        let report = SystemAccess.buildSanitizedDiagnosticsReport(
+            gpu: gpu, smi: SmiSnapshot(), kernel: KernelTelemetry(), kexts: [], binaries: [],
+            confText: "", bootArgs: ""
+        )
+        XCTAssertTrue(report.contains("BAR1 Aperture: 256 MiB"))
+        XCTAssertTrue(report.contains("ReBAR (firmware): unknown"))
+        XCTAssertFalse(report.contains("Small-BAR"))
+    }
+
+    func testRebarCapabilityAndProfileDoNotImplyFirmwareState() {
+        let properties: [String: Any] = [
+            "Capability Offsets": ["ResizableBAR": 2992],
+            "nvrm-gpu-profile": ["bar1-mb": 8192, "vram-mb": 10240],
+            "nvrm-bar1-mb": 0,
+            "nvrm-bars": "bar1@0x14:0x80000000+0x10000000"
+        ]
+        var gpu = GpuHardwareInfo()
+        gpu.bar1 = SystemAccess.readBar1Info { properties[$0] }
+        XCTAssertEqual(gpu.bar1.sizeLabel, "8 GiB")
+        XCTAssertEqual(gpu.bar1.hasRebarCapability, true)
+        XCTAssertEqual(gpu.bar1.runtimeState, .active)
+        XCTAssertNil(gpu.bar1.driverExpansion)
+        XCTAssertEqual(gpu.bar1.firmwareState, .unknown)
+        XCTAssertFalse(gpu.isSmallBar)
+    }
+
+    func testRebarDriverExpansionAfterSmallFirmwareHandoff() {
+        let properties: [String: Any] = [
+            "nvrm-rebar": "off", "nvrm-bar1-firmware-mb": 64,
+            "nvrm-bar1-mb": 8192, "nvrm-rebar-max-mb": 16384
+        ]
+        var gpu = GpuHardwareInfo()
+        gpu.bar1 = SystemAccess.readBar1Info { properties[$0] }
+        XCTAssertEqual(gpu.bar1.runtimeState, .active)
+        XCTAssertEqual(gpu.bar1.driverExpansion, "64 MiB → 8 GiB")
+        XCTAssertEqual(gpu.bar1.maximumLabel, "16 GiB")
+        let report = SystemAccess.buildSanitizedDiagnosticsReport(
+            gpu: gpu, smi: SmiSnapshot(), kernel: KernelTelemetry(), kexts: [], binaries: [],
+            confText: "", bootArgs: ""
+        )
+        XCTAssertTrue(report.contains("ReBAR (runtime): active"))
+        XCTAssertTrue(report.contains("ReBAR (firmware): off"))
+        for initialMB in [8192, 16384] {
+            gpu.bar1.firmwareMB = initialMB
+            XCTAssertEqual(gpu.bar1.runtimeState, .active)
+            XCTAssertNil(gpu.bar1.driverExpansion)
+        }
+    }
+
+    func testRebarFirmwareStateIsIndependentOfResizedWindow() {
+        var properties: [String: Any] = [
+            "nvrm-rebar": "off",
+            "nvrm-bar1-firmware-mb": 256,
+            "nvrm-bar1-mb": 8192,
+            "nvrm-rebar-max-mb": 16384,
+            "nvrm-gpu-profile": ["bar1-mb": 256]
+        ]
+        var gpu = GpuHardwareInfo()
+        gpu.bar1 = SystemAccess.readBar1Info { properties[$0] }
+        XCTAssertEqual(gpu.bar1.firmwareState, .disabled)
+        XCTAssertEqual(gpu.bar1.firmwareMB, 256)
+        XCTAssertEqual(gpu.bar1.maximumMB, 16384)
+        XCTAssertEqual(gpu.bar1SizeMB, 8192)
+        XCTAssertFalse(gpu.isSmallBar)
+
+        properties["nvrm-rebar"] = "on"
+        properties["nvrm-bar1-firmware-mb"] = 8192
+        properties["nvrm-bar1-mb"] = 256
+        gpu.bar1 = SystemAccess.readBar1Info { properties[$0] }
+        XCTAssertEqual(gpu.bar1.firmwareState, .enabled)
+        XCTAssertEqual(gpu.bar1SizeMB, 256)
+        XCTAssertEqual(gpu.bar1.runtimeState, .supported)
+        XCTAssertNil(gpu.bar1.driverExpansion)
+        XCTAssertTrue(gpu.isSmallBar)
+    }
+
+    func testRebarAbsentOrInvalidReadingsCannotSupplyLiveSize() {
+        let properties: [String: Any] = [
+            "nvrm-bar1-mb": -1, "nvrm-gpu-profile": ["bar1-mb": false],
+            "nvrm-bars": "bar1@0x14:0+0x0", "nvrm-rebar": "unexpected",
+            "nvrm-bar1-firmware-mb": 8192, "nvrm-rebar-max-mb": 16384
+        ]
+        let invalid = SystemAccess.readBar1Info { properties[$0] }
+        XCTAssertNil(invalid.sizeMB)
+        XCTAssertEqual(invalid.runtimeState, .supported)
+        XCTAssertNil(invalid.driverExpansion)
+        XCTAssertEqual(invalid.firmwareState, .unknown)
+        XCTAssertEqual(invalid.hasRebarCapability, true)
+        let absent = SystemAccess.readBar1Info { $0 == "nvrm-rebar" ? "none" : nil }
+        XCTAssertEqual(absent.firmwareState, .unavailable)
+        XCTAssertEqual(absent.runtimeState, .unavailable)
+        XCTAssertEqual(absent.hasRebarCapability, false)
+        XCTAssertNil(absent.sizeMB)
     }
 
     func testBareBootArgFlagRoundTripForTuringAndSmallBar() throws {

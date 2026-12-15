@@ -71,6 +71,24 @@ struct L10n: Sendable {
         }
     }
 
+    func bar1Summary(_ bar: Bar1Info) -> String {
+        if let expansion = bar.driverExpansion {
+            return t("ReBAR đang hoạt động · Trình điều khiển đã mở rộng \(expansion)",
+                     "ReBAR active · Driver expanded \(expansion)")
+        }
+        let status: String
+        switch bar.runtimeState {
+        case .active: status = t("ReBAR đang hoạt động", "ReBAR active")
+        case .supported: status = t("Hỗ trợ ReBAR", "ReBAR supported")
+        case .unavailable: status = t("Không phát hiện hỗ trợ ReBAR", "ReBAR support not detected")
+        case .unknown:
+            guard bar.sizeLabel != nil else { return "" }
+            status = t("Chưa rõ trạng thái ReBAR", "ReBAR state unknown")
+        }
+        guard let size = bar.sizeLabel else { return status }
+        return "BAR1 \(size)  ·  \(status)"
+    }
+
     func presetName(_ preset: PerformancePreset) -> String {
         switch preset.id {
         case "balanced-apps": return t("Cân bằng", "Balanced")
