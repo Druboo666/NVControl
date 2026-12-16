@@ -144,6 +144,7 @@ final class AppViewModel {
     var isMainWindowVisible: Bool = true {
         didSet {
             guard isMainWindowVisible != oldValue else { return }
+            if !isMainWindowVisible { counterInterval = CounterInterval() }
             pushMenuBarUpdateIfNeeded()
             updatePollingActivity()
         }
@@ -513,7 +514,7 @@ final class AppViewModel {
                     (SystemAccess.readKernelTelemetry(includeDisplayCounters: sampleDisplay), SystemAccess.readIOKitGpuTelemetry())
                 }.value
                 guard !Task.isCancelled else { return }
-                if sampleDisplay && self.selectedTab == .system {
+                if sampleDisplay && self.isMainWindowVisible && self.selectedTab == .system {
                     self.counterInterval.record(k.displayCounters, at: ProcessInfo.processInfo.systemUptime, kexts: self.loadedKexts)
                 }
                 if self.isMainWindowVisible && self.selectedTab == .performance {
@@ -991,7 +992,7 @@ final class AppViewModel {
             kernel = SystemAccess.readKernelTelemetry(includeDisplayCounters: true)
             counterInterval.record(kernel.displayCounters, at: ProcessInfo.processInfo.systemUptime, kexts: loadedKexts)
         }
-        async let evidence = evidenceReader.read(kexts: loadedKexts)
+        async let evidence = evidenceReader.read(kexts: loadedKexts, force: force)
         if force || !hasLoadedSystemDiagnostics {
             async let binsTask: [DriverBinaryInfo] = Task.detached(priority: .utility) { SystemAccess.readDriverBinaries() }.value
             async let backupsTask: [BackupEntry] = Task.detached(priority: .utility) { SystemAccess.listBackups() }.value
@@ -1243,7 +1244,7 @@ final class AppViewModel {
             confText: rawConfText,
             bootArgs: rawBootArgs,
             vtd: vtd,
-            interval: counterInterval,
+            interval: counterInterval.totals.isEmpty ? nil : counterInterval,
             displayModes: displayModeDescriptions
         )
     }

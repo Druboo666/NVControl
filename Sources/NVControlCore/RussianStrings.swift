@@ -7,6 +7,12 @@ public enum RussianStrings {
 
     static let interface: [String: String] = [
         // System diagnostics
+        "Enabled · System mapper": "Включено · Системное сопоставление",
+        "Enabled · Device mapper": "Включено · Сопоставление устройства",
+        "Enabled · System and device mappers": "Включено · Системное и аппаратное сопоставление",
+        "No matching record": "Нет записей",
+        "Log unavailable": "Журнал недоступен",
+        "Sample ended at {0}. The driver logs selected events. No record does not mean a feature is off. Click Refresh to check again.": "Проверено в {0}. Драйвер записывает только часть событий. Отсутствие записи не означает, что функция отключена. Нажмите «Обновить» для повторной проверки.",
         "AppleVTD service": "Служба AppleVTD",
         "DMA remapping · NVRM driver": "Переназначение DMA · Драйвер NVRM",
         "WindowServer policies": "Политики WindowServer",

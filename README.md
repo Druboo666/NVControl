@@ -31,6 +31,9 @@ Monitor temperature, power and GPU load while you work. Set a frame limit for on
 - 支持 **简体中文、English、Tiếng Việt、বাংলা、Русский** 五种界面语言，侧边栏切换后立即生效。
 - 简体中文覆盖概览、显示、3D 与性能、应用配置、系统、安装提示、更新流程和全部驱动参数说明。
 - 更新检查和自动更新使用 `GeekAudio/NVControl` 的 GitHub Releases，ZIP 下载后先校验 SHA-256、应用身份和版本，再以原子方式替换当前应用。
+- **系统**页分别显示 AppleVTD 服务和 NVRM 的 DMA 重映射方式。例如“已启用 · 系统映射器”表示驱动使用系统映射器。悬停可查看原始标志，设备标志为 0 表示没有单独的设备映射器标志，仍可使用系统映射器。
+- 展开 **WindowServer 策略** 可查看配置、AppleVTD 条件和采样前两分钟的日志证据。驱动仅记录部分事件，无匹配记录时不能据此判断功能是否关闭。点击“刷新”重新采样。
+- 展开 **GPU 等待与显示拷贝** 可比较累计值和最近区间的变化。过期和跳过可能重叠，视频丢帧数请以播放器为准。
 - 本地构建与发布：
 
 ```bash
@@ -156,6 +159,12 @@ For driver switches with **Auto**, **Off** and **On**, choose **Auto** to remove
 Before saving staged changes, NVControl checks whether the driver or configuration changed while you were editing. It backs up the affected settings and reads them back after writing. The saved values can differ from what an already running app is using.
 
 ## System and recovery
+
+**AppleVTD** shows the system service and the NVRM driver's DMA mapping decision separately. A system mapper can be active when the device flag is zero. Hover over the mapping result to inspect the raw flags. The decision comes from the loaded driver during this boot and is reported at driver scope.
+
+Expand **WindowServer policies** to compare the on-disk configuration, the AppleVTD condition and a two-minute log sample. Only selected events are logged. Click **Refresh** to collect a new sample. An empty sample leaves runtime activity unconfirmed.
+
+**GPU waits and display copies** shows totals, recent changes and active display modes. Wait thresholds overlap. An expired copy may also count as skipped. Use the player's own counters to assess video drops.
 
 - **Installation** lets you copy NVControl to `/Applications` if you opened it from another folder.
 - **Tuning profiles** let you export your settings to JSON. On import, NVControl checks values against the local driver and stages the changes for review. You can see which overrides a profile from another Mac would add or remove.
