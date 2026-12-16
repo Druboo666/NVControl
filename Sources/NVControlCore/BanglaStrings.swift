@@ -50,6 +50,8 @@ public enum BanglaStrings {
         "Thread ready": "থ্রেড প্রস্তুত",
         "Assisted": "সহায়তা করেছে",
         "Adjacent submit accepted": "পরবর্তী সাবমিশন গৃহীত",
+        "Ready batch accepted": "প্রস্তুত ব্যাচ গৃহীত",
+        "Ready batch · Process total at sample {0} · Depth {1}": "প্রস্তুত ব্যাচ · রেকর্ডের সময় প্রক্রিয়ায় মোট গৃহীত {0} · ওই ব্যাচের গভীরতা {1}",
         "Option not detected": "বিকল্পটি শনাক্ত হয়নি",
         "Check {0}": "{0} যাচাই করুন",
         "Insufficient samples": "নমুনা অপর্যাপ্ত",

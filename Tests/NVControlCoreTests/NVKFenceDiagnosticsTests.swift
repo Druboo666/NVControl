@@ -9,7 +9,7 @@ final class NVKFenceDiagnosticsTests: XCTestCase {
     private let marker = "NVK binary fence event wait armed"
     private let key = "NVRM_EVENT_FENCE_SLEEP"
 
-    private var server: NVKWindowServer { NVKWindowServer(pid: 42, started: start, image: image) }
+    private var server: WindowServerSession { WindowServerSession(pid: 42, started: start, nvkImage: image) }
 
     private func settings(_ conf: String?, supported: Bool? = true) -> DriverSettings {
         DriverSettings(conf: conf, bootArgs: nil, keys: [], gpu: GpuHardwareInfo(), nvkFenceSupported: supported)
@@ -116,10 +116,10 @@ final class NVKFenceDiagnosticsTests: XCTestCase {
         XCTAssertEqual(cached, original)
         let refreshed = await reader.read(boot: boot, kexts: kexts, metal: nil, server: server, force: true)
         XCTAssertEqual(refreshed.fence, .called)
-        let restarted = NVKWindowServer(pid: server.pid, started: start.addingTimeInterval(50), image: image)
+        let restarted = WindowServerSession(pid: server.pid, started: start.addingTimeInterval(50), nvkImage: image)
         let next = await reader.read(boot: boot, kexts: kexts, metal: nil, server: restarted)
         XCTAssertEqual(next.fence, .noRecord)
-        let replaced = NVKWindowServer(pid: restarted.pid, started: restarted.started, image: UUID())
+        let replaced = WindowServerSession(pid: restarted.pid, started: restarted.started, nvkImage: UUID())
         _ = await reader.read(boot: boot, kexts: kexts, metal: nil, server: replaced)
         _ = await reader.read(boot: UUID(), kexts: kexts, metal: nil, server: replaced)
         let count = await samples.calls
@@ -141,5 +141,25 @@ final class NVKFenceDiagnosticsTests: XCTestCase {
         XCTAssertFalse(diagnostics.policies.contains { $0.key.rawValue == key })
         let unreadable = VTDDiagnostics(service: .absent, evidence: VTDEvidence(), driver: settings(nil))
         XCTAssertTrue(unreadable.reportLines.contains { $0.contains("\(key)=unreadable | condition=unknown") })
+    }
+
+    @MainActor
+    func testReadyBatchExpiresWhileVerifiedFenceCallSurvivesRefresh() async {
+        let metal = UUID()
+        let call = event()
+        let batch = event("NVMTL ready batch accepted=512 depth=2", sender: metal)
+        let samples = Samples()
+        let reader = VTDEvidenceReader {
+            let history = await samples.next(first: call)
+            return .init(driver: history.driver, recent: history.driver == call ? batch : "")
+        }
+        let kexts = [LoadedKextInfo(bundleId: "com.nullmoth.NVRM", version: "3", uuid: nvrm.uuidString)]
+        let first = await reader.read(boot: boot, kexts: kexts, metal: metal, server: server)
+        XCTAssertEqual(first.fence, .called)
+        XCTAssertEqual(first.readyBatch?.depth, 2)
+        let next = await reader.read(boot: boot, kexts: kexts, metal: metal, server: server, force: true)
+        XCTAssertEqual(next.fence, .called)
+        XCTAssertNil(next.readyBatch)
+        XCTAssertFalse(next.observed.contains(.readyBatch))
     }
 }

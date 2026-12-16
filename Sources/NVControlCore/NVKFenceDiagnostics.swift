@@ -58,14 +58,14 @@ public struct NVKFenceDiagnostics: Equatable, Sendable {
     }
 }
 
-/// The driver logs only its first successful timed event call. Distinguish
-/// process generations even if macOS reuses a PID in the same boot.
-struct NVKWindowServer: Equatable, Sendable {
+/// Metal diagnostics can still identify WindowServer if NVK is unavailable.
+struct WindowServerSession: Equatable, Sendable {
     let pid: Int32
     let started: Date
-    let image: UUID
+    let nvkImage: UUID?
 
     func activity(in logs: VTDEvidenceReader.Logs, boot: UUID) -> NVKFenceDiagnostics.Activity {
+        guard let nvkImage else { return .unverified }
         let segments = [logs.driver, logs.serverLaunch, logs.recent]
         let decoder = JSONDecoder()
         let clock = DateFormatter()
@@ -87,7 +87,7 @@ struct NVKWindowServer: Equatable, Sendable {
                 }
                 // The unified log can cache an old filename such as signed.dylib.
                 // Validate the Mach-O identity instead of trusting senderImagePath.
-                guard event.senderImageUUID == image else {
+                guard event.senderImageUUID == nvkImage else {
                     stale = true
                     continue
                 }
@@ -117,16 +117,15 @@ struct NVKWindowServer: Equatable, Sendable {
         return .noRecord
     }
 
-    static func current() -> Self? {
+    static func current(pid: Int32? = nil) -> Self? {
         let url = URL(fileURLWithPath: DriverSettings.nvk)
-        guard let raw = try? S3KextInstaller.readMachOUUID(at: url),
-              let image = UUID(uuidString: raw) else { return nil }
+        let image = (try? S3KextInstaller.readMachOUUID(at: url)).flatMap(UUID.init(uuidString:))
 
-        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, pid == nil ? KERN_PROC_ALL : KERN_PROC_PID, pid ?? 0]
         var length = 0
         guard sysctl(&mib, 4, nil, &length, nil, 0) == 0, length > 0 else { return nil }
         let stride = MemoryLayout<kinfo_proc>.stride
-        var processes = [kinfo_proc](repeating: kinfo_proc(), count: length / stride + 64)
+        var processes = [kinfo_proc](repeating: kinfo_proc(), count: pid == nil ? length / stride + 64 : 1)
         length = processes.count * stride
         let status = processes.withUnsafeMutableBytes { sysctl(&mib, 4, $0.baseAddress, &length, nil, 0) }
         guard status == 0 else { return nil }
@@ -140,7 +139,7 @@ struct NVKWindowServer: Equatable, Sendable {
             let stamp = process.p_un.__p_starttime
             guard found == nil, process.p_pid > 0, stamp.tv_sec > 0 else { return nil }
             let seconds = Double(stamp.tv_sec) + Double(stamp.tv_usec) / 1_000_000
-            found = Self(pid: process.p_pid, started: Date(timeIntervalSince1970: seconds), image: image)
+            found = Self(pid: process.p_pid, started: Date(timeIntervalSince1970: seconds), nvkImage: image)
         }
         return found
     }

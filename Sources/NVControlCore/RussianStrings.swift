@@ -46,6 +46,8 @@ public enum RussianStrings {
         "Thread ready": "Поток готов",
         "Assisted": "Помощь при отправке",
         "Adjacent submit accepted": "Смежная отправка принята",
+        "Ready batch accepted": "Готовый пакет принят",
+        "Ready batch · Process total at sample {0} · Depth {1}": "Готовый пакет · Всего принято процессом на момент записи {0} · Глубина {1}",
         "Option not detected": "Параметр не обнаружен",
         "Check {0}": "Проверьте {0}",
         "Insufficient samples": "Мало данных",

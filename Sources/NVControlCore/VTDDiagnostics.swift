@@ -52,10 +52,13 @@ public enum VTDPolicy: String, CaseIterable, Sendable {
     case surface = "NVMTL_SURFIN_LINEAR_VRAM"
     case submit = "NVMTL_WS_AHEAD_THREAD"
     case followup = "NVMTL_WS_FOLLOWUP_SUBMIT"
+    case readyBatch = "NVMTL_WS_READY_BATCH"
+
+    fileprivate var requiresReadySubmit: Bool { self == .followup || self == .readyBatch }
 
     // Only file-level prerequisites are knowable here. The short handoff window,
     // reservations and kernel writer marks are checked by WindowServer at submit time.
-    fileprivate static func followupBlocker(in conf: String) -> String? {
+    fileprivate static func readySubmitBlocker(in conf: String) -> String? {
         func value(_ key: String) -> String? { ConfigEngine.confAssignment(from: conf, key: key) }
         for key in ["NVMTL_WS_IDLE_SUBMIT", "NVMTL_WS_READY_SUBMIT"] where value(key) != "WindowServer" {
             return key
@@ -82,7 +85,7 @@ public struct VTDDiagnostics: Equatable, Sendable {
     }
 
     public enum Activity: String, Sendable {
-        case queued, completed, ready, assisted, accepted, noRecord, unavailable, unknown
+        case queued, completed, ready, assisted, accepted, batchAccepted, noRecord, unavailable, unknown
     }
 
     public struct Policy: Equatable, Sendable {
@@ -96,6 +99,7 @@ public struct VTDDiagnostics: Equatable, Sendable {
     public let service: AppleVTDService
     public let dma: DMARemap
     public let fence: NVKFenceDiagnostics
+    public let readyBatch: VTDEvidence.ReadyBatch?
     public let policies: [Policy]
     public let configReadable: Bool
     public let sampledAt: Date?
@@ -104,6 +108,7 @@ public struct VTDDiagnostics: Equatable, Sendable {
         self.service = service
         dma = evidence.dma
         fence = NVKFenceDiagnostics(driver: driver, service: service, activity: evidence.fence)
+        readyBatch = driver?.vtdPolicyKeys.contains(.readyBatch) == true ? evidence.readyBatch : nil
         sampledAt = evidence.sampledAt
         configReadable = driver?.conf != nil
         policies = VTDPolicy.allCases.map { key in
@@ -111,7 +116,7 @@ public struct VTDDiagnostics: Equatable, Sendable {
             let recognized = driver?.vtdPolicyKeys.contains(key) == true
             let condition: Condition
             var blockedBy: String?
-            if !recognized && key == .followup && driver?.vtdPolicyKeys.isEmpty == false {
+            if !recognized && key.requiresReadySubmit && driver?.vtdPolicyKeys.isEmpty == false {
                 condition = .optionNotDetected
             } else if !recognized || driver?.conf == nil {
                 condition = .unknown
@@ -120,8 +125,8 @@ public struct VTDDiagnostics: Equatable, Sendable {
             } else {
                 switch service {
                 case .detected:
-                    if key == .followup, let conf = driver?.conf {
-                        blockedBy = VTDPolicy.followupBlocker(in: conf)
+                    if key.requiresReadySubmit, let conf = driver?.conf {
+                        blockedBy = VTDPolicy.readySubmitBlocker(in: conf)
                     }
                     condition = blockedBy == nil ? .match : .mismatch
                 case .absent: condition = .mismatch
@@ -135,11 +140,14 @@ public struct VTDDiagnostics: Equatable, Sendable {
                 case .surface: activity = .completed
                 case .submit: activity = .assisted
                 case .followup: activity = .accepted
+                case .readyBatch: activity = .batchAccepted
                 }
             } else if recognized && key == .submit && evidence.assistReady {
                 activity = .ready
             } else if recognized, let readable = evidence.recentReadable {
-                activity = readable ? .noRecord : .unavailable
+                if !readable { activity = .unavailable }
+                else if key == .readyBatch && !evidence.hasWindowServerPID { activity = .unknown }
+                else { activity = .noRecord }
             } else {
                 activity = .unknown
             }
@@ -156,7 +164,11 @@ public struct VTDDiagnostics: Equatable, Sendable {
         for policy in policies {
             let value = policy.value ?? (configReadable ? "unset" : "unreadable")
             let blocker = policy.blockedBy.map { " | blockedBy=\($0)" } ?? ""
-            lines.append("  \(policy.key.rawValue)=\(value) | AppleVTD condition=\(policy.condition.rawValue)\(blocker) | evidence=\(policy.activity.rawValue)")
+            var line = "  \(policy.key.rawValue)=\(value) | AppleVTD condition=\(policy.condition.rawValue)\(blocker) | evidence=\(policy.activity.rawValue)"
+            if policy.key == .readyBatch, let readyBatch {
+                line += " | processAccepted=\(readyBatch.accepted) | sampledDepth=\(readyBatch.depth)"
+            }
+            lines.append(line)
         }
         lines.append(contentsOf: fence.reportLines(configReadable: configReadable))
         return lines
@@ -164,6 +176,13 @@ public struct VTDDiagnostics: Equatable, Sendable {
 }
 
 public struct VTDEvidence: Equatable, Sendable {
+    public struct ReadyBatch: Equatable, Sendable {
+        public let accepted: UInt64
+        public let depth: Int
+    }
+
+    var readyBatch: ReadyBatch?
+    var hasWindowServerPID = false
     public var dma: DMARemap = .unknown
     public var fence: NVKFenceDiagnostics.Activity = .unverified
     public var observed: Set<VTDPolicy> = []
@@ -180,8 +199,9 @@ public struct VTDEvidence: Equatable, Sendable {
         let timestamp: String?
     }
 
-    static func parse(_ lines: String, boot: UUID, nvrm: UUID, metal: UUID?) -> Self {
+    static func parse(_ lines: String, boot: UUID, nvrm: UUID, metal: UUID?, windowServerPID: Int32? = nil) -> Self {
         var result = Self()
+        result.hasWindowServerPID = (windowServerPID ?? 0) > 0
         var mapping: DMARemap?
         let decoder = JSONDecoder()
         for line in lines.split(separator: "\n") {
@@ -206,6 +226,15 @@ public struct VTDEvidence: Equatable, Sendable {
                    UInt64(match.1) != nil {
                     result.observed.insert(.followup)
                 }
+                // The acceptance count is cumulative per process. Retain the depth
+                // paired with its latest sample even when records arrive out of order.
+                if let windowServerPID, event.processID == windowServerPID,
+                   let match = message.wholeMatch(of: /NVMTL ready batch accepted=([1-9][0-9]*) depth=([2-6])/),
+                   let count = UInt64(match.1), count == 1 || count.isMultiple(of: 512),
+                   count > (result.readyBatch?.accepted ?? 0), let depth = Int(match.2) {
+                    result.readyBatch = ReadyBatch(accepted: count, depth: depth)
+                    result.observed.insert(.readyBatch)
+                }
                 if message == "NVMTL submit ahead delayed assistance ready" { result.assistReady = true }
             }
         }
@@ -221,7 +250,7 @@ public actor VTDEvidenceReader {
         let boot: UUID
         let driver: LoadedKextInfo
         let metal: UUID?
-        let server: NVKWindowServer?
+        let server: WindowServerSession?
     }
 
     struct Logs: Sendable {
@@ -232,7 +261,7 @@ public actor VTDEvidenceReader {
 
     private var pending: (key: Key, id: UUID, task: Task<VTDEvidence, Never>)?
     private var cached: (key: Key, started: ContinuousClock.Instant, evidence: VTDEvidence)?
-    private let query: @Sendable (NVKWindowServer?) async -> Logs
+    private let query: @Sendable (WindowServerSession?) async -> Logs
 
     public init() { query = Self.readLogs }
 
@@ -242,7 +271,7 @@ public actor VTDEvidenceReader {
 
     // NVRM emits the mapping decision during initialization. Avoid scanning hours
     // of WindowServer traffic on a long-running host. A missed record stays unknown.
-    private static func startupLogs(server: NVKWindowServer?) async -> (driver: String?, serverLaunch: String?) {
+    private static func startupLogs(server: WindowServerSession?) async -> (driver: String?, serverLaunch: String?) {
         var boot = timeval()
         var length = MemoryLayout<timeval>.size
         guard sysctlbyname("kern.boottime", &boot, &length, nil, 0) == 0, boot.tv_sec > 0 else { return (nil, nil) }
@@ -270,13 +299,14 @@ public actor VTDEvidenceReader {
         return result.exitCode == 0 ? result.stdout : nil
     }
 
-    private static func readLogs(server: NVKWindowServer?) async -> Logs {
+    private static func readLogs(server: WindowServerSession?) async -> Logs {
         var compositor = """
             (process == "WindowServer" AND sender == "NVMTLDriver" AND
             (eventMessage BEGINSWITH "P010 linear VRAM queued=" OR
              eventMessage BEGINSWITH "surface-in linear VRAM completed=" OR
              eventMessage BEGINSWITH "NVMTL submit ahead delayed " OR
-             eventMessage BEGINSWITH "NVMTL adjacent submit accepted="))
+             eventMessage BEGINSWITH "NVMTL adjacent submit accepted=" OR
+             eventMessage BEGINSWITH "NVMTL ready batch accepted="))
             """
         if server != nil { compositor += #" OR eventMessage == "\#(NVKFenceDiagnostics.marker)""# }
         async let startup = startupLogs(server: server)
@@ -297,13 +327,22 @@ public actor VTDEvidenceReader {
     public func read(kexts: [LoadedKextInfo], force: Bool = false) async -> VTDEvidence {
         let path = URL(fileURLWithPath: DriverSettings.metal)
         let metal = (try? S3KextInstaller.readMachOUUID(at: path)).flatMap(UUID.init(uuidString:))
-        let server = NVKWindowServer.current()
+        let server = WindowServerSession.current()
         var result = await read(boot: Self.bootSession(), kexts: kexts, metal: metal, server: server, force: force)
-        if result.fence == .called, server != NVKWindowServer.current() { result.fence = .unverified }
+        // Recheck only this PID after the asynchronous log read.
+        if let server, result.fence == .called || result.readyBatch != nil {
+            let current = WindowServerSession.current(pid: server.pid)
+            if server != current { result.fence = .unverified }
+            if server.started != current?.started {
+                result.readyBatch = nil
+                result.observed.remove(.readyBatch)
+                result.hasWindowServerPID = false
+            }
+        }
         return result
     }
 
-    func read(boot: UUID?, kexts: [LoadedKextInfo], metal: UUID?, server: NVKWindowServer? = nil,
+    func read(boot: UUID?, kexts: [LoadedKextInfo], metal: UUID?, server: WindowServerSession? = nil,
               force: Bool = false) async -> VTDEvidence {
         let matches = kexts.filter { $0.bundleId == "com.nullmoth.NVRM" }
         guard let boot, matches.count == 1, let driver = matches.first,
@@ -323,7 +362,7 @@ public actor VTDEvidenceReader {
         let alreadyCalled = cached?.key == key && cached?.evidence.fence == .called
         let task = Task(priority: .utility) { [query] in
             let sampledAt = Date.now
-            let logs = await query(alreadyCalled ? nil : server)
+            let logs = await query(alreadyCalled || server?.nvkImage == nil ? nil : server)
             var evidence = VTDEvidence.parse(logs.driver ?? "", boot: boot, nvrm: nvrm, metal: nil)
             if logs.driver == nil { evidence.dma = .unreadable }
             if let server {
@@ -332,8 +371,11 @@ public actor VTDEvidenceReader {
             if let metal {
                 evidence.recentReadable = logs.recent != nil
                 if let recent = logs.recent {
-                    let activity = VTDEvidence.parse(recent, boot: boot, nvrm: nvrm, metal: metal)
+                    let activity = VTDEvidence.parse(recent, boot: boot, nvrm: nvrm, metal: metal,
+                                                     windowServerPID: server?.pid)
                     evidence.observed = activity.observed
+                    evidence.readyBatch = activity.readyBatch
+                    evidence.hasWindowServerPID = activity.hasWindowServerPID
                     evidence.assistReady = activity.assistReady
                     evidence.sampledAt = sampledAt
                 }
