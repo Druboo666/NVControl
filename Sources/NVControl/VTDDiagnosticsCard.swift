@@ -116,6 +116,7 @@ struct VTDDiagnosticsCard: View {
                         .textSelection(.enabled)
                     Text(policy.value ?? (diagnostics.configReadable ? "—" : failed))
                     Text(condition(policy.condition))
+                        .help(policy.blockedBy.map { l.t("Kiểm tra \($0)", "Check \($0)") } ?? condition(policy.condition))
                     Text(activity(policy.activity))
                 }
             }
@@ -132,6 +133,7 @@ struct VTDDiagnosticsCard: View {
         case .mismatch: return l.t("Không đáp ứng", "Unmatched")
         case .unknown: return unknown
         case .notRequested: return "—"
+        case .optionNotDetected: return l.t("Không thấy tùy chọn", "Option not detected")
         }
     }
 
@@ -141,6 +143,7 @@ struct VTDDiagnosticsCard: View {
         case .completed: return l.t("Đã sao chép", "Copy completed")
         case .ready: return l.t("Luồng sẵn sàng", "Thread ready")
         case .assisted: return l.t("Đã hỗ trợ", "Assisted")
+        case .accepted: return l.t("Đã nhận lệnh kế tiếp", "Adjacent submit accepted")
         case .noRecord: return l.t("Không có bản ghi", "No matching record")
         case .unavailable: return l.t("Không thể đọc nhật ký", "Log unavailable")
         case .unknown: return unknown

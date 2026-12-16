@@ -7,6 +7,11 @@ final class VTDDiagnosticsTests: XCTestCase {
     private let plugin = UUID()
     private let enabled = "NVRM-xnu: DMA remap enabled (system 1 device 0)"
     private let identity = "NVRM-xnu: DMA remap identity (system 0 device 0)"
+    private let followupConfig = """
+    NVMTL_WS_FOLLOWUP_SUBMIT=applevtd
+    NVMTL_WS_IDLE_SUBMIT=WindowServer
+    NVMTL_WS_READY_SUBMIT=WindowServer
+    """
 
     private func event(_ message: String, session: UUID? = nil, sender: UUID? = nil,
                        process: String = "/kernel", pid: Int = 0) -> String {
@@ -114,12 +119,14 @@ final class VTDDiagnosticsTests: XCTestCase {
     @MainActor
     func testManualRefreshReplacesCachedWindow() async {
         let queries = Queries()
-        let row = event("P010 linear VRAM queued=256 bytes=24883200", sender: plugin,
-                        process: "/System/WindowServer", pid: 400)
+        let rows = [
+            event("P010 linear VRAM queued=256 bytes=24883200", sender: plugin, process: "/System/WindowServer", pid: 400),
+            event("NVMTL adjacent submit accepted=5120", sender: plugin, process: "/System/WindowServer", pid: 400)
+        ].joined(separator: "\n")
         let mapping = event(enabled)
         let reader = VTDEvidenceReader {
             let count = await queries.calls
-            return .init(driver: mapping, recent: await queries.read(count == 0 ? "" : row))
+            return .init(driver: mapping, recent: await queries.read(count == 0 ? "" : rows))
         }
         let kexts = [loaded(driver)]
         let first = await reader.read(boot: boot, kexts: kexts, metal: plugin)
@@ -129,7 +136,7 @@ final class VTDDiagnosticsTests: XCTestCase {
         XCTAssertEqual(first.recentReadable, true)
         XCTAssertNotNil(first.sampledAt)
         let refreshed = await reader.read(boot: boot, kexts: kexts, metal: plugin, force: true)
-        XCTAssertEqual(refreshed.observed, [.p010])
+        XCTAssertEqual(refreshed.observed, [.p010, .followup])
         XCTAssertEqual(refreshed.dma, .enabled(system: true, device: false))
         let count = await queries.calls
         XCTAssertEqual(count, 2)
@@ -146,7 +153,7 @@ final class VTDDiagnosticsTests: XCTestCase {
         let installed = DriverSettings(conf: "", bootArgs: "", keys: Set(VTDPolicy.allCases.map(\.rawValue) + ["applevtd"]),
                                        gpu: GpuHardwareInfo())
         let state = VTDDiagnostics(service: .detected, evidence: evidence, driver: installed)
-        XCTAssertEqual(state.policies.map(\.activity), [.noRecord, .completed, .noRecord])
+        XCTAssertEqual(state.policies.map(\.activity), [.noRecord, .completed, .noRecord, .noRecord])
         let report = state.reportLines.joined(separator: "\n")
         XCTAssertTrue(report.contains("sample taken at"))
         XCTAssertTrue(report.contains("evidence=noRecord"))
@@ -171,6 +178,7 @@ final class VTDDiagnosticsTests: XCTestCase {
     func testPoliciesRequirePluginSupportAndIndependentExecutionEvidence() {
         let keys = VTDPolicy.allCases.map(\.rawValue)
         let conf = keys.map { "\($0)=applevtd" }.joined(separator: "\n")
+            + "\nNVMTL_WS_IDLE_SUBMIT=WindowServer\nNVMTL_WS_READY_SUBMIT=WindowServer"
         let driver = DriverSettings(conf: conf, bootArgs: "", keys: Set(keys + ["applevtd"]), gpu: GpuHardwareInfo())
         let old = DriverSettings(conf: conf, bootArgs: "", keys: Set(keys), gpu: GpuHardwareInfo())
         func ws(_ text: String, sender: UUID? = nil) -> String {
@@ -181,18 +189,103 @@ final class VTDDiagnosticsTests: XCTestCase {
                              ws("surface-in linear VRAM completed=2 bytes=33177600"))
         let current = VTDDiagnostics(service: .detected, evidence: evidence, driver: driver)
         XCTAssertTrue(current.policies.allSatisfy { $0.value == "applevtd" && $0.condition == .match })
-        XCTAssertEqual(current.policies.map(\.activity), [.unknown, .completed, .ready])
+        XCTAssertEqual(current.policies.map(\.activity), [.unknown, .completed, .ready, .unknown])
         let legacy = VTDDiagnostics(service: .detected, evidence: evidence, driver: old)
         XCTAssertTrue(legacy.policies.allSatisfy { $0.condition == .unknown && $0.activity == .unknown })
         let full = parse(ws("P010 linear VRAM queued=1 bytes=24883200"), ws("NVMTL submit ahead delayed passes=1"))
         let absent = VTDDiagnostics(service: .absent, evidence: full, driver: driver)
         XCTAssertTrue(absent.policies.allSatisfy { $0.condition == .mismatch })
-        XCTAssertEqual(absent.policies.map(\.activity), [.queued, .unknown, .assisted])
+        XCTAssertEqual(absent.policies.map(\.activity), [.queued, .unknown, .assisted, .unknown])
+    }
+
+    func testFollowupMatchesOnlyEligibleWindowServerConfiguration() throws {
+        func policy(_ text: String?, service: AppleVTDService = .detected) throws -> VTDDiagnostics.Policy {
+            let settings = DriverSettings(conf: text, bootArgs: "", keys: ["applevtd", VTDPolicy.followup.rawValue],
+                                          gpu: GpuHardwareInfo())
+            let state = VTDDiagnostics(service: service, evidence: VTDEvidence(recentReadable: true), driver: settings)
+            return try XCTUnwrap(state.policies.first { $0.key == .followup })
+        }
+        let eligible = try policy(followupConfig)
+        XCTAssertEqual(eligible.condition, .match)
+        XCTAssertNil(eligible.blockedBy)
+        XCTAssertEqual(eligible.activity, .noRecord)
+        XCTAssertEqual(try policy(nil).condition, .unknown)
+        XCTAssertEqual(try policy("").condition, .notRequested)
+        XCTAssertEqual(try policy(followupConfig + "\nNVMTL_WS_FOLLOWUP_SUBMIT=0").condition, .notRequested)
+        XCTAssertEqual(try policy(followupConfig + "\nNVMTL_WS_FOLLOWUP_SUBMIT= applevtd").condition, .notRequested)
+        XCTAssertEqual(try policy(followupConfig, service: .absent).condition, .mismatch)
+        XCTAssertEqual(try policy(followupConfig, service: .unreadable).condition, .unknown)
+        for (key, value) in [
+            ("NVMTL_WS_IDLE_SUBMIT", "windowserver"), ("NVMTL_WS_READY_SUBMIT", "Finder"),
+            ("NVMTL_WS_READY_SUBMIT", " WindowServer"),
+            ("NVMTL_WS_WAIT_COMPLETION", "0"), ("NVMTL_WS_WAIT_COMPLETION", "trace-marks"),
+            ("NVMTL_WS_WAIT_COMPLETION", ""), ("NVMTL_ASYNC_COMMIT", "0"),
+            ("NVMTL_COMMIT_AHEAD", "0"), ("NVMTL_G79_OFF", "bar,sub"),
+            ("NVMTL_G79_OFF", "all"), ("NVMTL_GSUB_INFLIGHT", "1")
+        ] {
+            let row = try policy(followupConfig + "\n\(key)=\(value)")
+            XCTAssertEqual(row.condition, .mismatch, key)
+            XCTAssertEqual(row.blockedBy, key)
+        }
+        for key in ["NVMTL_WS_IDLE_SUBMIT", "NVMTL_WS_READY_SUBMIT"] {
+            let missing = followupConfig.replacingOccurrences(of: "\(key)=WindowServer", with: "")
+            XCTAssertEqual(try policy(missing).blockedBy, key)
+        }
+        let restored = "NVMTL_WS_IDLE_SUBMIT=0\n" + followupConfig + "\nNVMTL_GSUB_INFLIGHT=2\nNVMTL_G79_OFF=bar"
+        XCTAssertEqual(try policy(restored).condition, .match)
+    }
+
+    func testFollowupRequiresExactPositiveEventFromCurrentWindowServerPlugin() {
+        let prefix = "NVMTL adjacent submit accepted="
+        func ws(_ text: String) -> String {
+            event(text, sender: plugin, process: "/System/WindowServer", pid: 21)
+        }
+        for n in ["1", "1024", "2048", "57", String(UInt64.max)] {
+            XCTAssertEqual(parse(ws(prefix + n)).observed, [.followup])
+        }
+        for suffix in ["", "0", "-1", "+1", "1.0", " 1", "1 extra", "18446744073709551616"] {
+            XCTAssertTrue(parse(ws(prefix + suffix)).observed.isEmpty, suffix)
+        }
+        let message = prefix + "1"
+        let invalid = parse(ws("prefix " + message),
+                            event(message, session: UUID(), sender: plugin, process: "/WindowServer", pid: 21),
+                            event(message, sender: UUID(), process: "/WindowServer", pid: 21),
+                            event(message, sender: plugin, process: "/OtherWindowServer", pid: 21),
+                            event(message, sender: plugin, process: "/WindowServer", pid: 0))
+        XCTAssertTrue(invalid.observed.isEmpty)
+    }
+
+    func testFollowupPluginDetectionAndReportAreIndependentOfFileMatch() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let metal = root.appendingPathComponent(DriverSettings.metal)
+        let conf = root.appendingPathComponent(DriverCatalog.confPath)
+        for file in [metal, conf] {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        }
+        let legacy = "applevtd\0NVMTL_WS_AHEAD_THREAD\0NVMTL_WS_FOLLOWUP_SUBMIT_EXTRA\0"
+        try Data(legacy.utf8).write(to: metal)
+        try followupConfig.write(to: conf, atomically: true, encoding: .utf8)
+        let evidence = parse(event("NVMTL adjacent submit accepted=1024", sender: plugin, process: "/WindowServer", pid: 23))
+        func snapshot() -> VTDDiagnostics {
+            let settings = DriverSettings.inspect(gpu: GpuHardwareInfo(), bootArgs: "", root: root.path)
+            return VTDDiagnostics(service: .detected, evidence: evidence, driver: settings)
+        }
+        let old = try XCTUnwrap(snapshot().policies.first { $0.key == .followup })
+        XCTAssertEqual(old.condition, .optionNotDetected)
+        XCTAssertEqual(old.activity, .unknown)
+        try Data((legacy + "NVMTL_WS_FOLLOWUP_SUBMIT\0").utf8).write(to: metal)
+        let report = snapshot().reportLines.joined(separator: "\n")
+        XCTAssertTrue(report.contains("NVMTL_WS_FOLLOWUP_SUBMIT=applevtd | AppleVTD condition=match | evidence=accepted"))
+        try (followupConfig + "\nNVMTL_COMMIT_AHEAD=0").write(to: conf, atomically: true, encoding: .utf8)
+        XCTAssertTrue(snapshot().reportLines.contains { $0.contains("condition=mismatch | blockedBy=NVMTL_COMMIT_AHEAD | evidence=accepted") })
+        XCTAssertFalse(DriverCatalog.all.contains { $0.key == VTDPolicy.followup.rawValue })
     }
 
     func testEveryPresetPreservesReadOnlyVTDPolicies() throws {
         let lines = VTDPolicy.allCases.map { "\($0.rawValue)=applevtd" }
-        var text = "\(lines[0])\n\(DriverCatalog.blockStart)\n\(lines[1])\n\(DriverCatalog.blockEnd)\n\(lines[2])\n"
+        let overrides = lines.dropFirst().joined(separator: "\n")
+        var text = "\(lines[0])\n\(DriverCatalog.blockStart)\n\(overrides)\n\(DriverCatalog.blockEnd)\n"
         for preset in DriverPresets.all(for: .ampere) {
             let plan = try ConfigEngine.buildPlan(desiredValues: preset.values, currentConfText: text, currentBootArgs: "")
             text = plan.newConfText ?? text

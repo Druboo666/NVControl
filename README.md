@@ -33,6 +33,7 @@ Monitor temperature, power and GPU load while you work. Set a frame limit for on
 - 更新检查和自动更新使用 `GeekAudio/NVControl` 的 GitHub Releases，ZIP 下载后先校验 SHA-256、应用身份和版本，再以原子方式替换当前应用。
 - **系统**页分别显示 AppleVTD 服务和 NVRM 的 DMA 重映射方式。例如“已启用 · 系统映射器”表示驱动使用系统映射器。悬停可查看原始标志，设备标志为 0 表示没有单独的设备映射器标志，仍可使用系统映射器。
 - 展开 **WindowServer 策略** 可查看配置、AppleVTD 条件和采样前两分钟的日志证据。驱动仅记录部分事件，无匹配记录时不能据此判断功能是否关闭。点击“刷新”重新采样。
+- 相邻提交策略 `NVMTL_WS_FOLLOWUP_SUBMIT=applevtd` 仅供查看。匹配要求检测到 AppleVTD，`NVMTL_WS_IDLE_SUBMIT` 和 `NVMTL_WS_READY_SUBMIT` 都设为 `WindowServer`，且同步配置允许提前提交。配置阻止匹配时，悬停可查看对应键名。启用诊断记录后，驱动在首次接受及累计每 1024 次时记录事件。只有当前插件的 WindowServer 日志匹配时才显示“已接受相邻提交”。
 - 展开 **GPU 等待与显示拷贝** 可比较累计值和最近区间的变化。过期和跳过可能重叠，视频丢帧数请以播放器为准。
 - 本地构建与发布：
 
@@ -163,6 +164,8 @@ Before saving staged changes, NVControl checks whether the driver or configurati
 **AppleVTD** shows the system service and the NVRM driver's DMA mapping decision separately. A system mapper can be active when the device flag is zero. Hover over the mapping result to inspect the raw flags. The decision comes from the loaded driver during this boot and is reported at driver scope.
 
 Expand **WindowServer policies** to compare the on-disk configuration, the AppleVTD condition and a two-minute log sample. Only selected events are logged. Click **Refresh** to collect a new sample. An empty sample leaves runtime activity unconfirmed.
+
+The read-only `NVMTL_WS_FOLLOWUP_SUBMIT=applevtd` policy requires AppleVTD, both `NVMTL_WS_IDLE_SUBMIT` and `NVMTL_WS_READY_SUBMIT` set to `WindowServer`, and synchronization settings that permit advance submission. Hover over **Unmatched** to inspect a blocking setting. With tracing enabled, the driver logs the first acceptance and each multiple of 1,024. **Adjacent submit accepted** requires a matching WindowServer event from the current plugin build.
 
 **GPU waits and display copies** shows totals, recent changes and active display modes. Wait thresholds overlap. An expired copy may also count as skipped. Use the player's own counters to assess video drops.
 

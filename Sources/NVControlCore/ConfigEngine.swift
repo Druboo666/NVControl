@@ -264,6 +264,11 @@ public enum ConfigEngine {
     }
 
     public static func confGetAny(from text: String, key: String) -> String? {
+        confAssignment(from: text, key: key)?.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// NVMTL preserves spaces immediately after "=" when comparing process names.
+    static func confAssignment(from text: String, key: String) -> String? {
         // NVMTL reads the file in order. The last assignment wins.
         var value: String?
         for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
@@ -271,7 +276,7 @@ public enum ConfigEngine {
             if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
             let parts = trimmed.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
             if parts.count == 2, String(parts[0]).trimmingCharacters(in: .whitespaces) == key {
-                value = String(parts[1]).trimmingCharacters(in: .whitespaces)
+                value = String(parts[1])
             }
         }
         return value
