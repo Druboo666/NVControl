@@ -83,6 +83,7 @@ final class AppViewModel {
     var selectedTab: SidebarTab = .dashboard {
         didSet {
             guard selectedTab != oldValue else { return }
+            if oldValue == .system { counterInterval = CounterInterval() }
             if selectedTab == .performance {
                 Task { await loadShaderCacheSizeIfNeeded() }
             } else if selectedTab == .system {
@@ -220,6 +221,10 @@ final class AppViewModel {
     var showReviewSheet: Bool = false
     var isApplying: Bool = false
     var hasLoadedSystemDiagnostics: Bool = false
+    private let evidenceReader = VTDEvidenceReader()
+    private(set) var vtd: VTDDiagnostics?
+    private(set) var counterInterval = CounterInterval()
+    private(set) var displayModeDescriptions: [String] = []
     var hasLoadedShaderCacheSize: Bool = false
     var bannerMessage: String? = nil
     var bannerIsError: Bool = false
@@ -502,10 +507,14 @@ final class AppViewModel {
         telemetryTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
+                let sampleDisplay = self.isMainWindowVisible && self.selectedTab == .system
                 let (k, iokit) = await Task.detached(priority: .utility) {
-                    (SystemAccess.readKernelTelemetry(), SystemAccess.readIOKitGpuTelemetry())
+                    (SystemAccess.readKernelTelemetry(includeDisplayCounters: sampleDisplay), SystemAccess.readIOKitGpuTelemetry())
                 }.value
                 guard !Task.isCancelled else { return }
+                if sampleDisplay && self.selectedTab == .system {
+                    self.counterInterval.record(k.displayCounters, at: ProcessInfo.processInfo.systemUptime, kexts: self.loadedKexts)
+                }
                 if self.isMainWindowVisible && self.selectedTab == .performance {
                     let controls = SystemAccess.readLiveKernelControls()
                     if controls != self.liveControls { self.liveControls = controls }
@@ -595,6 +604,11 @@ final class AppViewModel {
                 maxEDRHeadroom: edr,
                 availableModes: modes
             )
+        }
+        displayModeDescriptions = displays.compactMap { display in
+            guard let mode = CGDisplayCopyDisplayMode(display.displayID) else { return nil }
+            let hz = mode.refreshRate > 0 ? mode.refreshRate.formatted(.number.precision(.fractionLength(0...3))) : "—"
+            return "\(mode.pixelWidth) × \(mode.pixelHeight) @ \(hz) Hz"
         }
     }
 
@@ -1024,6 +1038,10 @@ final class AppViewModel {
         }
         rebuildPlanCache()
 
+        if loadedKexts != kexts {
+            vtd = nil
+            counterInterval = CounterInterval()
+        }
         loadedKexts = kexts
         liveControls = SystemAccess.readLiveKernelControls()
         liveZink = zinkState
@@ -1037,19 +1055,33 @@ final class AppViewModel {
         if selectedTab == .performance || hasLoadedShaderCacheSize {
             await loadShaderCacheSizeIfNeeded(force: true)
         }
-        if selectedTab == .system || hasLoadedSystemDiagnostics {
+        if selectedTab == .system {
             await loadSystemDiagnosticsIfNeeded(force: true)
+        } else {
+            hasLoadedSystemDiagnostics = false
         }
     }
 
     func loadSystemDiagnosticsIfNeeded(force: Bool = false) async {
-        guard force || !hasLoadedSystemDiagnostics else { return }
-        async let binsTask: [DriverBinaryInfo] = Task.detached(priority: .utility) { SystemAccess.readDriverBinaries() }.value
-        async let backupsTask: [BackupEntry] = Task.detached(priority: .utility) { SystemAccess.listBackups() }.value
-        let (bins, bks) = await (binsTask, backupsTask)
-        binaries = bins
-        backups = bks
-        hasLoadedSystemDiagnostics = true
+        let request = reloadID
+        let service = AppleVTDService.read()
+        if counterInterval.totals.isEmpty && selectedTab == .system {
+            kernel = SystemAccess.readKernelTelemetry(includeDisplayCounters: true)
+            counterInterval.record(kernel.displayCounters, at: ProcessInfo.processInfo.systemUptime, kexts: loadedKexts)
+        }
+        async let evidence = evidenceReader.read(kexts: loadedKexts)
+        if force || !hasLoadedSystemDiagnostics {
+            async let binsTask: [DriverBinaryInfo] = Task.detached(priority: .utility) { SystemAccess.readDriverBinaries() }.value
+            async let backupsTask: [BackupEntry] = Task.detached(priority: .utility) { SystemAccess.listBackups() }.value
+            let (bins, bks) = await (binsTask, backupsTask)
+            guard request == reloadID else { return }
+            binaries = bins
+            backups = bks
+            hasLoadedSystemDiagnostics = true
+        }
+        let result = await evidence
+        guard request == reloadID else { return }
+        vtd = VTDDiagnostics(service: service, evidence: result, driver: driver)
     }
 
     func loadShaderCacheSizeIfNeeded(force: Bool = false) async {
@@ -1302,17 +1334,24 @@ final class AppViewModel {
         }
     }
 
-    func exportDiagnostics() async {
+    func diagnosticsReport() async -> String {
         await loadSystemDiagnosticsIfNeeded()
-        let report = SystemAccess.buildSanitizedDiagnosticsReport(
+        return SystemAccess.buildSanitizedDiagnosticsReport(
             gpu: gpuInfo,
             smi: smi,
             kernel: kernel,
             kexts: loadedKexts,
             binaries: binaries,
             confText: rawConfText,
-            bootArgs: rawBootArgs
+            bootArgs: rawBootArgs,
+            vtd: vtd,
+            interval: counterInterval,
+            displayModes: displayModeDescriptions
         )
+    }
+
+    func exportDiagnostics() async {
+        let report = await diagnosticsReport()
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.plainText]
         panel.nameFieldStringValue = "nvcontrol-diagnostics.txt"

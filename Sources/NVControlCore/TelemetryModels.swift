@@ -157,9 +157,20 @@ public struct KernelTelemetry: Equatable, Sendable {
     public var peakWiredPages: UInt64 = 0
     public var capWiredPages: UInt64 = 0
     public var refusedWiredAllocs: UInt64 = 0
-    public var surfaceGpuTimeouts: UInt64 = 0
-    public var surfaceGpuWaits: UInt64 = 0
-    public var surfaceGpuWaitMaxUs: UInt64 = 0
+    public var displayCounters: [DisplayCounter: UInt64] = [:]
+    public var surfaceGpuTimeouts: UInt64 {
+        get { displayCounters[.timeouts] ?? 0 }
+        set { displayCounters[.timeouts] = newValue }
+    }
+    public var surfaceGpuWaits: UInt64 {
+        get { displayCounters[.waits] ?? 0 }
+        set { displayCounters[.waits] = newValue }
+    }
+    var measuredWaitMaxUs: UInt64?
+    public var surfaceGpuWaitMaxUs: UInt64 {
+        get { measuredWaitMaxUs ?? 0 }
+        set { measuredWaitMaxUs = newValue }
+    }
     public var vramMappedBytes: UInt64 = 0
     public var vramBudgetBytes: UInt64 = 0
     public var vramDisplayBytes: UInt64 = 0
@@ -195,13 +206,15 @@ public struct LoadedKextInfo: Identifiable, Equatable, Sendable {
     public let bundleId: String
     public let version: String
     public let uuid: String
+    public let loadTag: UInt32?
 
     public var id: String { bundleId }
 
-    public init(bundleId: String, version: String, uuid: String) {
+    public init(bundleId: String, version: String, uuid: String, loadTag: UInt32? = nil) {
         self.bundleId = bundleId
         self.version = version
         self.uuid = uuid
+        self.loadTag = loadTag
     }
 }
 
@@ -605,7 +618,8 @@ public enum TelemetryParsers {
                 ? tokens[idIdx + 1].trimmingCharacters(in: CharacterSet(charactersIn: "()"))
                 : "?"
             let uuid = (idIdx + 2 < tokens.count) ? tokens[idIdx + 2] : "?"
-            result.append(LoadedKextInfo(bundleId: bundleId, version: version, uuid: uuid))
+            result.append(LoadedKextInfo(bundleId: bundleId, version: version, uuid: uuid,
+                                         loadTag: tokens.first.flatMap { UInt32($0) }))
         }
         return result.sorted { $0.bundleId < $1.bundleId }
     }

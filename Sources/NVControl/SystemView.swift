@@ -12,9 +12,10 @@ struct SystemView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
+                VTDDiagnosticsCard(viewModel: viewModel)
+                diagnosticsCard
                 appPreferencesSection
                 profileTransferCard
-                diagnosticsCard
                 kextsSection
                 binariesSection
                 backupsSection
