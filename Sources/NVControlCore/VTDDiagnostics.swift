@@ -51,21 +51,45 @@ public enum VTDPolicy: String, CaseIterable, Sendable {
     case p010 = "NVMTL_P010_LINEAR_VRAM"
     case surface = "NVMTL_SURFIN_LINEAR_VRAM"
     case submit = "NVMTL_WS_AHEAD_THREAD"
+    case followup = "NVMTL_WS_FOLLOWUP_SUBMIT"
+
+    // Only file-level prerequisites are knowable here. The short handoff window,
+    // reservations and kernel writer marks are checked by WindowServer at submit time.
+    fileprivate static func followupBlocker(in conf: String) -> String? {
+        func value(_ key: String) -> String? { ConfigEngine.confAssignment(from: conf, key: key) }
+        for key in ["NVMTL_WS_IDLE_SUBMIT", "NVMTL_WS_READY_SUBMIT"] where value(key) != "WindowServer" {
+            return key
+        }
+        // Even "0" and "trace-marks" select a non-default completion policy.
+        if value("NVMTL_WS_WAIT_COMPLETION") != nil { return "NVMTL_WS_WAIT_COMPLETION" }
+        for key in ["NVMTL_ASYNC_COMMIT", "NVMTL_COMMIT_AHEAD"] where value(key)?.first == "0" {
+            return key
+        }
+        if let off = value("NVMTL_G79_OFF"), off.contains("sub") || off.contains("all") {
+            return "NVMTL_G79_OFF"
+        }
+        // One peer must be in flight and another submission must still fit.
+        if let limit = value("NVMTL_GSUB_INFLIGHT"), (limit as NSString).integerValue < 2 {
+            return "NVMTL_GSUB_INFLIGHT"
+        }
+        return nil
+    }
 }
 
 public struct VTDDiagnostics: Equatable, Sendable {
     public enum Condition: String, Sendable {
-        case match, mismatch, unknown, notRequested
+        case match, mismatch, unknown, notRequested, optionNotDetected
     }
 
     public enum Activity: String, Sendable {
-        case queued, completed, ready, assisted, noRecord, unavailable, unknown
+        case queued, completed, ready, assisted, accepted, noRecord, unavailable, unknown
     }
 
     public struct Policy: Equatable, Sendable {
         public let key: VTDPolicy
         public let value: String?
         public let condition: Condition
+        public let blockedBy: String?
         public let activity: Activity
     }
 
@@ -81,14 +105,23 @@ public struct VTDDiagnostics: Equatable, Sendable {
         sampledAt = evidence.sampledAt
         configReadable = driver?.conf != nil
         policies = VTDPolicy.allCases.map { key in
-            let value = driver?.conf.flatMap { ConfigEngine.confGetAny(from: $0, key: key.rawValue) }
+            let value = driver?.conf.flatMap { ConfigEngine.confAssignment(from: $0, key: key.rawValue) }
             let recognized = driver?.vtdPolicyKeys.contains(key) == true
             let condition: Condition
-            if !recognized || driver?.conf == nil { condition = .unknown }
-            else if value != "applevtd" { condition = .notRequested }
-            else {
+            var blockedBy: String?
+            if !recognized && key == .followup && driver?.vtdPolicyKeys.isEmpty == false {
+                condition = .optionNotDetected
+            } else if !recognized || driver?.conf == nil {
+                condition = .unknown
+            } else if value != "applevtd" {
+                condition = .notRequested
+            } else {
                 switch service {
-                case .detected: condition = .match
+                case .detected:
+                    if key == .followup, let conf = driver?.conf {
+                        blockedBy = VTDPolicy.followupBlocker(in: conf)
+                    }
+                    condition = blockedBy == nil ? .match : .mismatch
                 case .absent: condition = .mismatch
                 case .unreadable: condition = .unknown
                 }
@@ -99,6 +132,7 @@ public struct VTDDiagnostics: Equatable, Sendable {
                 case .p010: activity = .queued
                 case .surface: activity = .completed
                 case .submit: activity = .assisted
+                case .followup: activity = .accepted
                 }
             } else if recognized && key == .submit && evidence.assistReady {
                 activity = .ready
@@ -107,7 +141,7 @@ public struct VTDDiagnostics: Equatable, Sendable {
             } else {
                 activity = .unknown
             }
-            return Policy(key: key, value: value, condition: condition, activity: activity)
+            return Policy(key: key, value: value, condition: condition, blockedBy: blockedBy, activity: activity)
         }
     }
 
@@ -119,7 +153,8 @@ public struct VTDDiagnostics: Equatable, Sendable {
         }
         for policy in policies {
             let value = policy.value ?? (configReadable ? "unset" : "unreadable")
-            lines.append("  \(policy.key.rawValue)=\(value) | AppleVTD condition=\(policy.condition.rawValue) | evidence=\(policy.activity.rawValue)")
+            let blocker = policy.blockedBy.map { " | blockedBy=\($0)" } ?? ""
+            lines.append("  \(policy.key.rawValue)=\(value) | AppleVTD condition=\(policy.condition.rawValue)\(blocker) | evidence=\(policy.activity.rawValue)")
         }
         return lines
     }
@@ -161,6 +196,10 @@ public struct VTDEvidence: Equatable, Sendable {
                 }
                 if message.wholeMatch(of: /NVMTL submit ahead delayed passes=[1-9][0-9]*/) != nil {
                     result.observed.insert(.submit)
+                }
+                if let match = message.wholeMatch(of: /NVMTL adjacent submit accepted=([1-9][0-9]*)/),
+                   UInt64(match.1) != nil {
+                    result.observed.insert(.followup)
                 }
                 if message == "NVMTL submit ahead delayed assistance ready" { result.assistReady = true }
             }
@@ -216,7 +255,8 @@ public actor VTDEvidenceReader {
             process == "WindowServer" AND sender == "NVMTLDriver" AND
             (eventMessage BEGINSWITH "P010 linear VRAM queued=" OR
              eventMessage BEGINSWITH "surface-in linear VRAM completed=" OR
-             eventMessage BEGINSWITH "NVMTL submit ahead delayed ")
+             eventMessage BEGINSWITH "NVMTL submit ahead delayed " OR
+             eventMessage BEGINSWITH "NVMTL adjacent submit accepted=")
             """
         async let mapping = readMapping()
         let events = await SystemAccess.runProcess(executable: "/usr/bin/log",
