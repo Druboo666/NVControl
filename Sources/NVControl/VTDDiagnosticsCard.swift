@@ -17,6 +17,14 @@ struct VTDDiagnosticsCard: View {
                 DisclosureGroup(l.t("Chính sách WindowServer", "WindowServer policies")) {
                     if let diagnostics = viewModel.vtd {
                         policies(diagnostics)
+                        if let batch = diagnostics.readyBatch {
+                            Text(l.t("Lô sẵn sàng · Tiến trình đã nhận \(batch.accepted) lần khi ghi mẫu · Độ sâu \(batch.depth)",
+                                     "Ready batch · Process total at sample \(batch.accepted) · Depth \(batch.depth)"))
+                                .font(.system(size: 11.5).monospacedDigit())
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.top, 6)
+                        }
                         if let date = diagnostics.sampledAt {
                             let stamp = date.formatted(date: .omitted, time: .standard)
                             Text(l.t("Mẫu kết thúc lúc \(stamp). Trình điều khiển chỉ ghi một số sự kiện. Không có bản ghi không có nghĩa tính năng đã tắt. Bấm Làm mới để kiểm tra lại.",
@@ -151,6 +159,7 @@ struct VTDDiagnosticsCard: View {
         case .ready: return l.t("Luồng sẵn sàng", "Thread ready")
         case .assisted: return l.t("Đã hỗ trợ", "Assisted")
         case .accepted: return l.t("Đã nhận lệnh kế tiếp", "Adjacent submit accepted")
+        case .batchAccepted: return l.t("Đã nhận lô sẵn sàng", "Ready batch accepted")
         case .noRecord: return l.t("Không có bản ghi", "No matching record")
         case .unavailable: return l.t("Không thể đọc nhật ký", "Log unavailable")
         case .unknown: return unknown

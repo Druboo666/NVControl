@@ -46,6 +46,8 @@ public enum ChineseStrings {
         "Thread ready": "线程已就绪",
         "Assisted": "已参与提交",
         "Adjacent submit accepted": "已接受相邻提交",
+        "Ready batch accepted": "已接受就绪批次",
+        "Ready batch · Process total at sample {0} · Depth {1}": "就绪批次 · 记录时进程累计接受 {0} 次 · 该次深度 {1}",
         "Option not detected": "未检测到此选项",
         "Check {0}": "请检查 {0}",
         "Insufficient samples": "采样不足",

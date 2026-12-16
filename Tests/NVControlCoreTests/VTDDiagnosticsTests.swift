@@ -153,7 +153,7 @@ final class VTDDiagnosticsTests: XCTestCase {
         let installed = DriverSettings(conf: "", bootArgs: "", keys: Set(VTDPolicy.allCases.map(\.rawValue) + ["applevtd"]),
                                        gpu: GpuHardwareInfo())
         let state = VTDDiagnostics(service: .detected, evidence: evidence, driver: installed)
-        XCTAssertEqual(state.policies.map(\.activity), [.noRecord, .completed, .noRecord, .noRecord])
+        XCTAssertEqual(state.policies.map(\.activity), [.noRecord, .completed, .noRecord, .noRecord, .unknown])
         let report = state.reportLines.joined(separator: "\n")
         XCTAssertTrue(report.contains("sample taken at"))
         XCTAssertTrue(report.contains("evidence=noRecord"))
@@ -189,13 +189,13 @@ final class VTDDiagnosticsTests: XCTestCase {
                              ws("surface-in linear VRAM completed=2 bytes=33177600"))
         let current = VTDDiagnostics(service: .detected, evidence: evidence, driver: driver)
         XCTAssertTrue(current.policies.allSatisfy { $0.value == "applevtd" && $0.condition == .match })
-        XCTAssertEqual(current.policies.map(\.activity), [.unknown, .completed, .ready, .unknown])
+        XCTAssertEqual(current.policies.map(\.activity), [.unknown, .completed, .ready, .unknown, .unknown])
         let legacy = VTDDiagnostics(service: .detected, evidence: evidence, driver: old)
         XCTAssertTrue(legacy.policies.allSatisfy { $0.condition == .unknown && $0.activity == .unknown })
         let full = parse(ws("P010 linear VRAM queued=1 bytes=24883200"), ws("NVMTL submit ahead delayed passes=1"))
         let absent = VTDDiagnostics(service: .absent, evidence: full, driver: driver)
         XCTAssertTrue(absent.policies.allSatisfy { $0.condition == .mismatch })
-        XCTAssertEqual(absent.policies.map(\.activity), [.queued, .unknown, .assisted, .unknown])
+        XCTAssertEqual(absent.policies.map(\.activity), [.queued, .unknown, .assisted, .unknown, .unknown])
     }
 
     func testFollowupMatchesOnlyEligibleWindowServerConfiguration() throws {
@@ -280,6 +280,106 @@ final class VTDDiagnosticsTests: XCTestCase {
         try (followupConfig + "\nNVMTL_COMMIT_AHEAD=0").write(to: conf, atomically: true, encoding: .utf8)
         XCTAssertTrue(snapshot().reportLines.contains { $0.contains("condition=mismatch | blockedBy=NVMTL_COMMIT_AHEAD | evidence=accepted") })
         XCTAssertFalse(DriverCatalog.all.contains { $0.key == VTDPolicy.followup.rawValue })
+    }
+
+    private let batchConfig = """
+    NVMTL_WS_READY_BATCH=applevtd
+    NVMTL_WS_IDLE_SUBMIT=WindowServer
+    NVMTL_WS_READY_SUBMIT=WindowServer
+    """
+
+    private func batchDriver(_ conf: String?, supported: Bool = true) -> DriverSettings {
+        var keys: Set<String> = ["applevtd", "NVMTL_WS_FOLLOWUP_SUBMIT"]
+        if supported { keys.insert("NVMTL_WS_READY_BATCH") }
+        return DriverSettings(conf: conf, bootArgs: "", keys: keys, gpu: GpuHardwareInfo())
+    }
+
+    func testReadyBatchRequiresItsOwnOptInAndSharedSubmissionSettings() throws {
+        func row(_ text: String?, service: AppleVTDService = .detected) throws -> VTDDiagnostics.Policy {
+            let state = VTDDiagnostics(service: service, evidence: VTDEvidence(), driver: batchDriver(text))
+            return try XCTUnwrap(state.policies.first { $0.key == .readyBatch })
+        }
+        XCTAssertEqual(try row(batchConfig).condition, .match)
+        XCTAssertEqual(try row(batchConfig + "\nNVMTL_WS_FOLLOWUP_SUBMIT=0").condition, .match)
+        XCTAssertEqual(try row(followupConfig).condition, .notRequested)
+        XCTAssertEqual(try row(nil).condition, .unknown)
+        XCTAssertEqual(try row(batchConfig, service: .absent).condition, .mismatch)
+        XCTAssertEqual(try row(batchConfig, service: .unreadable).condition, .unknown)
+        for target in ["", "WindowServer", "BatchProbe", " applevtd", "0"] {
+            XCTAssertEqual(try row(batchConfig + "\nNVMTL_WS_READY_BATCH=" + target).condition, .notRequested)
+        }
+        for key in ["NVMTL_WS_IDLE_SUBMIT", "NVMTL_WS_READY_SUBMIT", "NVMTL_WS_WAIT_COMPLETION",
+                    "NVMTL_COMMIT_AHEAD", "NVMTL_ASYNC_COMMIT", "NVMTL_GSUB_INFLIGHT"] {
+            let policy = try row(batchConfig + "\n\(key)=0")
+            XCTAssertEqual(policy.condition, .mismatch)
+            XCTAssertEqual(policy.blockedBy, key)
+        }
+        XCTAssertFalse(DriverCatalog.all.contains { $0.key == VTDPolicy.readyBatch.rawValue })
+    }
+
+    func testReadyBatchVerifiesExactRecordDepthAndWindowServerIdentity() {
+        let prefix = "NVMTL ready batch accepted="
+        let marker = prefix + "1024 depth=4"
+        func ws(_ message: String) -> String {
+            event(message, sender: plugin, process: "/System/WindowServer", pid: 42)
+        }
+        func sample(_ rows: String) -> VTDEvidence {
+            VTDEvidence.parse(rows, boot: boot, nvrm: driver, metal: plugin, windowServerPID: 42)
+        }
+        for depth in 2...6 {
+            let reading = sample(ws(prefix + "1 depth=\(depth)"))
+            XCTAssertEqual(reading.observed, [.readyBatch])
+            XCTAssertEqual(reading.readyBatch?.depth, depth)
+        }
+        for suffix in ["0 depth=3", "2 depth=4", "-1 depth=4", "512 depth=1", "512 depth=7",
+                       "1 depth=02", "1 depth=2 extra", "512", "18446744073709551616 depth=4"] {
+            XCTAssertNil(sample(ws(prefix + suffix)).readyBatch, suffix)
+        }
+        let invalid = [
+            ws("prefix " + marker), event(marker, session: UUID(), sender: plugin, process: "/WindowServer", pid: 42),
+            event(marker, sender: UUID(), process: "/WindowServer", pid: 42),
+            event(marker, sender: plugin, process: "/WindowServer", pid: 43),
+            event(marker, sender: plugin, process: "/FakeWindowServer", pid: 42)
+        ]
+        XCTAssertTrue(sample(invalid.joined(separator: "\n")).observed.isEmpty)
+        XCTAssertNil(parse(ws(marker)).readyBatch)
+        let mixed = sample([ws(marker), ws(prefix + "512 depth=6"), ws("NVMTL adjacent submit accepted=1")].joined(separator: "\n"))
+        XCTAssertEqual(mixed.observed, [.followup, .readyBatch])
+        XCTAssertEqual(mixed.readyBatch?.accepted, 1024)
+        XCTAssertEqual(mixed.readyBatch?.depth, 4)
+    }
+
+    @MainActor
+    func testReadyBatchRefreshUsesRecentMetalSampleIndependentlyOfNVK() async throws {
+        let marker = event("NVMTL ready batch accepted=1024 depth=4", sender: plugin,
+                           process: "/System/WindowServer", pid: 42)
+        let queries = Queries()
+        let reader = VTDEvidenceReader {
+            let count = await queries.calls
+            return .init(driver: marker, recent: await queries.read(count == 0 ? marker : ""))
+        }
+        let server = WindowServerSession(pid: 42, started: .distantPast, nvkImage: nil)
+        let kexts = [loaded(driver)]
+        let first = await reader.read(boot: boot, kexts: kexts, metal: plugin, server: server)
+        let state = VTDDiagnostics(service: .detected, evidence: first, driver: batchDriver(batchConfig))
+        XCTAssertEqual(first.fence, .unverified)
+        XCTAssertEqual(state.policies.first { $0.key == .readyBatch }?.activity, .batchAccepted)
+        XCTAssertEqual(state.policies.first { $0.key == .followup }?.activity, .noRecord)
+        let report = state.reportLines.joined(separator: "\n")
+        XCTAssertTrue(report.contains("NVMTL_WS_READY_BATCH=applevtd | AppleVTD condition=match | evidence=batchAccepted | processAccepted=1024 | sampledDepth=4"))
+        XCTAssertFalse(report.contains(plugin.uuidString))
+        let legacy = VTDDiagnostics(service: .detected, evidence: first, driver: batchDriver(batchConfig, supported: false))
+        XCTAssertEqual(legacy.policies.first { $0.key == .readyBatch }?.condition, .optionNotDetected)
+        XCTAssertNil(legacy.readyBatch)
+        let cached = await reader.read(boot: boot, kexts: kexts, metal: plugin, server: server)
+        XCTAssertEqual(first, cached)
+        let refreshed = await reader.read(boot: boot, kexts: kexts, metal: plugin, server: server, force: true)
+        let current = VTDDiagnostics(service: .detected, evidence: refreshed, driver: batchDriver(batchConfig))
+        XCTAssertNil(current.readyBatch)
+        XCTAssertEqual(current.policies.first { $0.key == .readyBatch }?.activity, .noRecord)
+        XCTAssertEqual(current.policies.first { $0.key == .readyBatch }?.condition, .match)
+        let calls = await queries.calls
+        XCTAssertEqual(calls, 2)
     }
 
     func testEveryPresetPreservesReadOnlyVTDPolicies() throws {
