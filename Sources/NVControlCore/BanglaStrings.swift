@@ -11,6 +11,12 @@ public enum BanglaStrings {
 
     static let interface: [String: String] = [
         // System diagnostics
+        "Enabled · System mapper": "সক্রিয় · সিস্টেম ম্যাপার",
+        "Enabled · Device mapper": "সক্রিয় · ডিভাইস ম্যাপার",
+        "Enabled · System and device mappers": "সক্রিয় · সিস্টেম ও ডিভাইস ম্যাপার",
+        "No matching record": "মিলে যাওয়া রেকর্ড নেই",
+        "Log unavailable": "লগ পাওয়া যায়নি",
+        "Sample ended at {0}. The driver logs selected events. No record does not mean a feature is off. Click Refresh to check again.": "{0} পর্যন্ত নমুনা নেওয়া হয়েছে। ড্রাইভার কিছু ইভেন্ট লগ করে। রেকর্ড না থাকলেও ফিচারটি সক্রিয় থাকতে পারে। আবার দেখতে রিফ্রেশ করুন।",
         "AppleVTD service": "AppleVTD পরিষেবা",
         "DMA remapping · NVRM driver": "DMA রিম্যাপিং · NVRM ড্রাইভার",
         "WindowServer policies": "WindowServer নীতি",

@@ -59,7 +59,7 @@ public struct VTDDiagnostics: Equatable, Sendable {
     }
 
     public enum Activity: String, Sendable {
-        case queued, completed, ready, assisted, unknown
+        case queued, completed, ready, assisted, noRecord, unavailable, unknown
     }
 
     public struct Policy: Equatable, Sendable {
@@ -73,10 +73,12 @@ public struct VTDDiagnostics: Equatable, Sendable {
     public let dma: DMARemap
     public let policies: [Policy]
     public let configReadable: Bool
+    public let sampledAt: Date?
 
     public init(service: AppleVTDService, evidence: VTDEvidence, driver: DriverSettings?) {
         self.service = service
         dma = evidence.dma
+        sampledAt = evidence.sampledAt
         configReadable = driver?.conf != nil
         policies = VTDPolicy.allCases.map { key in
             let value = driver?.conf.flatMap { ConfigEngine.confGetAny(from: $0, key: key.rawValue) }
@@ -100,6 +102,8 @@ public struct VTDDiagnostics: Equatable, Sendable {
                 }
             } else if recognized && key == .submit && evidence.assistReady {
                 activity = .ready
+            } else if recognized, let readable = evidence.recentReadable {
+                activity = readable ? .noRecord : .unavailable
             } else {
                 activity = .unknown
             }
@@ -110,6 +114,9 @@ public struct VTDDiagnostics: Equatable, Sendable {
     var reportLines: [String] {
         var lines = ["AppleVTD service: \(service.rawValue)", "NVRM DMA remap (driver): \(dma.report)",
                      "WindowServer policies (recent log sample, 2 min):"]
+        if let sampledAt {
+            lines.append("WindowServer log sample taken at " + sampledAt.ISO8601Format())
+        }
         for policy in policies {
             let value = policy.value ?? (configReadable ? "unset" : "unreadable")
             lines.append("  \(policy.key.rawValue)=\(value) | AppleVTD condition=\(policy.condition.rawValue) | evidence=\(policy.activity.rawValue)")
@@ -122,6 +129,8 @@ public struct VTDEvidence: Equatable, Sendable {
     public var dma: DMARemap = .unknown
     public var observed: Set<VTDPolicy> = []
     public var assistReady = false
+    public var sampledAt: Date?
+    public var recentReadable: Bool?
 
     private struct Event: Decodable {
         let eventMessage: String
@@ -170,18 +179,24 @@ public actor VTDEvidenceReader {
         let metal: UUID?
     }
 
-    private var cached: (key: Key, started: ContinuousClock.Instant, task: Task<VTDEvidence, Never>)?
-    private let query: @Sendable () async -> String?
+    struct Logs: Sendable {
+        let driver: String?
+        let recent: String?
+    }
+
+    private var pending: (key: Key, id: UUID, task: Task<VTDEvidence, Never>)?
+    private var cached: (key: Key, started: ContinuousClock.Instant, evidence: VTDEvidence)?
+    private let query: @Sendable () async -> Logs
 
     public init() { query = Self.readLogs }
 
-    init(query: @escaping @Sendable () async -> String?) {
+    init(query: @escaping @Sendable () async -> Logs) {
         self.query = query
     }
 
     // NVRM emits the mapping decision during initialization. Avoid scanning hours
     // of WindowServer traffic on a long-running host. A missed record stays unknown.
-    private static func readLogs() async -> String? {
+    private static func readMapping() async -> String? {
         var boot = timeval()
         var length = MemoryLayout<timeval>.size
         guard sysctlbyname("kern.boottime", &boot, &length, nil, 0) == 0, boot.tv_sec > 0 else { return nil }
@@ -191,20 +206,22 @@ public actor VTDEvidenceReader {
         format.dateFormat = "yyyy-MM-dd HH:mm:ss"
         let window = ["--start", format.string(from: start), "--end", format.string(from: start.addingTimeInterval(300))]
         let kernel = #"process == "kernel" AND eventMessage BEGINSWITH "NVRM-xnu: DMA remap ""#
+        let result = await SystemAccess.runProcess(executable: "/usr/bin/log",
+            arguments: ["show", "--style", "ndjson", "--predicate", kernel] + window, timeoutSeconds: 10)
+        return result.exitCode == 0 ? result.stdout : nil
+    }
+
+    private static func readLogs() async -> Logs {
         let compositor = """
             process == "WindowServer" AND sender == "NVMTLDriver" AND
             (eventMessage BEGINSWITH "P010 linear VRAM queued=" OR
              eventMessage BEGINSWITH "surface-in linear VRAM completed=" OR
              eventMessage BEGINSWITH "NVMTL submit ahead delayed ")
             """
-        let arguments = ["show", "--style", "ndjson", "--predicate"]
-        async let mapping = SystemAccess.runProcess(executable: "/usr/bin/log",
-            arguments: arguments + [kernel] + window, timeoutSeconds: 10)
-        async let recent = SystemAccess.runProcess(executable: "/usr/bin/log",
-            arguments: arguments + [compositor, "--last", "2m"], timeoutSeconds: 6)
-        let (driver, events) = await (mapping, recent)
-        guard driver.exitCode == 0 else { return nil }
-        return driver.stdout + "\n" + (events.exitCode == 0 ? events.stdout : "")
+        async let mapping = readMapping()
+        let events = await SystemAccess.runProcess(executable: "/usr/bin/log",
+            arguments: ["show", "--style", "ndjson", "--predicate", compositor, "--last", "2m"], timeoutSeconds: 6)
+        return await Logs(driver: mapping, recent: events.exitCode == 0 ? events.stdout : nil)
     }
 
     private static func bootSession() -> UUID? {
@@ -214,28 +231,51 @@ public actor VTDEvidenceReader {
         return UUID(uuidString: String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self))
     }
 
-    public func read(kexts: [LoadedKextInfo]) async -> VTDEvidence {
+    public func read(kexts: [LoadedKextInfo], force: Bool = false) async -> VTDEvidence {
         let path = URL(fileURLWithPath: DriverSettings.metal)
         let metal = (try? S3KextInstaller.readMachOUUID(at: path)).flatMap(UUID.init(uuidString:))
-        return await read(boot: Self.bootSession(), kexts: kexts, metal: metal)
+        return await read(boot: Self.bootSession(), kexts: kexts, metal: metal, force: force)
     }
 
-    func read(boot: UUID?, kexts: [LoadedKextInfo], metal: UUID?) async -> VTDEvidence {
+    func read(boot: UUID?, kexts: [LoadedKextInfo], metal: UUID?, force: Bool = false) async -> VTDEvidence {
         let matches = kexts.filter { $0.bundleId == "com.nullmoth.NVRM" }
         guard let boot, matches.count == 1, let driver = matches.first,
               let nvrm = UUID(uuidString: driver.uuid) else {
             cached = nil
+            pending = nil
             return VTDEvidence()
         }
         let key = Key(boot: boot, driver: driver, metal: metal)
-        if let cached, cached.key == key, cached.started.duration(to: .now) < .seconds(300) {
-            return await cached.task.value
+        if let pending, pending.key == key { return await pending.task.value }
+        if !force, let cached, cached.key == key,
+           cached.started.duration(to: .now) < .seconds(120) {
+            return cached.evidence
         }
+        let started = ContinuousClock.now
+        let id = UUID()
         let task = Task(priority: .utility) { [query] in
-            guard let output = await query() else { return VTDEvidence(dma: .unreadable) }
-            return VTDEvidence.parse(output, boot: boot, nvrm: nvrm, metal: metal)
+            let sampledAt = Date.now
+            let logs = await query()
+            var evidence = VTDEvidence.parse(logs.driver ?? "", boot: boot, nvrm: nvrm, metal: nil)
+            if logs.driver == nil { evidence.dma = .unreadable }
+            if let metal {
+                evidence.recentReadable = logs.recent != nil
+                if let recent = logs.recent {
+                    let activity = VTDEvidence.parse(recent, boot: boot, nvrm: nvrm, metal: metal)
+                    evidence.observed = activity.observed
+                    evidence.assistReady = activity.assistReady
+                    evidence.sampledAt = sampledAt
+                }
+            }
+            return evidence
         }
-        cached = (key, .now, task)
-        return await task.value
+        cached = nil
+        pending = (key, id, task)
+        let result = await task.value
+        if pending?.id == id {
+            cached = (key, started, result)
+            pending = nil
+        }
+        return result
     }
 }

@@ -73,7 +73,7 @@ final class VTDDiagnosticsTests: XCTestCase {
     func testCacheCoalescesRequestsAndInvalidatesAfterBootOrReload() async {
         let queries = Queries()
         let lines = event(enabled)
-        let reader = VTDEvidenceReader { await queries.read(lines) }
+        let reader = VTDEvidenceReader { .init(driver: await queries.read(lines), recent: nil) }
         let original = [loaded(driver)]
         let session = boot
         async let a = reader.read(boot: session, kexts: original, metal: nil)
@@ -97,7 +97,7 @@ final class VTDDiagnosticsTests: XCTestCase {
     @MainActor
     func testPermissionFailureAndMissingIdentifiers() async {
         let queries = Queries()
-        let reader = VTDEvidenceReader { await queries.read(nil) }
+        let reader = VTDEvidenceReader { .init(driver: await queries.read(nil), recent: nil) }
         for drivers in [[], [loaded(driver), loaded(UUID())],
                         [LoadedKextInfo(bundleId: "com.nullmoth.NVRM", version: "?", uuid: "?")]] {
             let result = await reader.read(boot: boot, kexts: drivers, metal: nil)
@@ -109,6 +109,63 @@ final class VTDDiagnosticsTests: XCTestCase {
         XCTAssertEqual(failure.dma, .unreadable)
         let count = await queries.calls
         XCTAssertEqual(count, 1)
+    }
+
+    @MainActor
+    func testManualRefreshReplacesCachedWindow() async {
+        let queries = Queries()
+        let row = event("P010 linear VRAM queued=256 bytes=24883200", sender: plugin,
+                        process: "/System/WindowServer", pid: 400)
+        let mapping = event(enabled)
+        let reader = VTDEvidenceReader {
+            let count = await queries.calls
+            return .init(driver: mapping, recent: await queries.read(count == 0 ? "" : row))
+        }
+        let kexts = [loaded(driver)]
+        let first = await reader.read(boot: boot, kexts: kexts, metal: plugin)
+        let again = await reader.read(boot: boot, kexts: kexts, metal: plugin)
+        XCTAssertEqual(first, again)
+        XCTAssertTrue(first.observed.isEmpty)
+        XCTAssertEqual(first.recentReadable, true)
+        XCTAssertNotNil(first.sampledAt)
+        let refreshed = await reader.read(boot: boot, kexts: kexts, metal: plugin, force: true)
+        XCTAssertEqual(refreshed.observed, [.p010])
+        XCTAssertEqual(refreshed.dma, .enabled(system: true, device: false))
+        let count = await queries.calls
+        XCTAssertEqual(count, 2)
+    }
+
+    @MainActor
+    func testUnavailableStartupLogPreservesWindowServerEvidence() async {
+        let row = event("surface-in linear VRAM completed=1 bytes=33177600",
+                        sender: plugin, process: "/System/WindowServer", pid: 22)
+        let reader = VTDEvidenceReader { .init(driver: nil, recent: row) }
+        let evidence = await reader.read(boot: boot, kexts: [loaded(driver)], metal: plugin)
+        XCTAssertEqual(evidence.dma, .unreadable)
+        XCTAssertEqual(evidence.observed, [.surface])
+        let installed = DriverSettings(conf: "", bootArgs: "", keys: Set(VTDPolicy.allCases.map(\.rawValue) + ["applevtd"]),
+                                       gpu: GpuHardwareInfo())
+        let state = VTDDiagnostics(service: .detected, evidence: evidence, driver: installed)
+        XCTAssertEqual(state.policies.map(\.activity), [.noRecord, .completed, .noRecord])
+        let report = state.reportLines.joined(separator: "\n")
+        XCTAssertTrue(report.contains("sample taken at"))
+        XCTAssertTrue(report.contains("evidence=noRecord"))
+        XCTAssertFalse(report.contains(plugin.uuidString))
+    }
+
+    @MainActor
+    func testUnavailableRecentLogDoesNotHideBootState() async {
+        let mapping = event(enabled)
+        let reader = VTDEvidenceReader { .init(driver: mapping, recent: nil) }
+        let evidence = await reader.read(boot: boot, kexts: [loaded(driver)], metal: plugin)
+        XCTAssertEqual(evidence.dma, .enabled(system: true, device: false))
+        XCTAssertNil(evidence.sampledAt)
+        let currentDriver = DriverSettings(conf: "", bootArgs: "", keys: Set(VTDPolicy.allCases.map(\.rawValue) + ["applevtd"]),
+                                           gpu: GpuHardwareInfo())
+        let state = VTDDiagnostics(service: .detected, evidence: evidence, driver: currentDriver)
+        XCTAssertTrue(state.policies.allSatisfy { $0.activity == .unavailable })
+        let old = VTDDiagnostics(service: .detected, evidence: evidence, driver: nil)
+        XCTAssertTrue(old.policies.allSatisfy { $0.activity == .unknown })
     }
 
     func testPoliciesRequirePluginSupportAndIndependentExecutionEvidence() {

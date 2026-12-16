@@ -7,6 +7,12 @@ public enum ChineseStrings {
 
     static let interface: [String: String] = [
         // System diagnostics
+        "Enabled · System mapper": "已启用 · 系统映射器",
+        "Enabled · Device mapper": "已启用 · 设备映射器",
+        "Enabled · System and device mappers": "已启用 · 系统和设备映射器",
+        "No matching record": "无匹配记录",
+        "Log unavailable": "无法读取日志",
+        "Sample ended at {0}. The driver logs selected events. No record does not mean a feature is off. Click Refresh to check again.": "采样截至 {0}。驱动只记录部分事件。无匹配记录不代表功能已关闭，点击“刷新”可重新采样。",
         "AppleVTD service": "系统 AppleVTD 服务",
         "DMA remapping · NVRM driver": "DMA 重映射 · NVRM 驱动",
         "WindowServer policies": "WindowServer 策略",
@@ -16,12 +22,12 @@ public enum ChineseStrings {
         "Detected": "已检测到",
         "Not detected": "未检测到",
         "Enabled · System {0} / Device {1}": "已启用 · 系统 {0} / 设备 {1}",
-        "Identity mapping": "直通映射（Identity）",
+        "Identity mapping": "恒等映射（Identity）",
         "Unknown · Conflicting records": "未知 · 驱动记录冲突",
         "Unknown · Log unavailable": "未知 · 无法读取日志",
         "Config file": "文件配置",
         "AppleVTD condition": "AppleVTD 条件",
-        "Log sample · 2 min": "运行记录 · 2 分钟",
+        "Log sample · 2 min": "采样记录 · 2 分钟",
         "Matched": "匹配",
         "Unmatched": "未匹配",
         "Queued": "已入队",

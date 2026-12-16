@@ -12,10 +12,20 @@ struct VTDDiagnosticsCard: View {
                           positive: viewModel.vtd?.service == .detected)
                 statusRow("arrow.triangle.swap", l.t("Ánh xạ DMA · Trình điều khiển NVRM", "DMA remapping · NVRM driver"),
                           dmaStatus, positive: dmaEnabled)
+                    .help(dmaHelp)
                 Divider()
                 DisclosureGroup(l.t("Chính sách WindowServer", "WindowServer policies")) {
                     if let diagnostics = viewModel.vtd {
                         policies(diagnostics)
+                        if let date = diagnostics.sampledAt {
+                            let stamp = date.formatted(date: .omitted, time: .standard)
+                            Text(l.t("Mẫu kết thúc lúc \(stamp). Trình điều khiển chỉ ghi một số sự kiện. Không có bản ghi không có nghĩa tính năng đã tắt. Bấm Làm mới để kiểm tra lại.",
+                                     "Sample ended at \(stamp). The driver logs selected events. No record does not mean a feature is off. Click Refresh to check again."))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(NVTheme.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     } else {
                         Text(loading)
                     }
@@ -62,12 +72,22 @@ struct VTDDiagnosticsCard: View {
         return false
     }
 
+    private var dmaHelp: String {
+        guard case let .enabled(system, device) = viewModel.vtd?.dma else { return dmaStatus }
+        let s = system ? 1 : 0
+        let d = device ? 1 : 0
+        return l.t("Đã bật · Hệ thống \(s) / Thiết bị \(d)", "Enabled · System \(s) / Device \(d)")
+    }
+
     private var dmaStatus: String {
         switch viewModel.vtd?.dma {
-        case let .enabled(system, device):
-            let s = system ? 1 : 0
-            let d = device ? 1 : 0
-            return l.t("Đã bật · Hệ thống \(s) / Thiết bị \(d)", "Enabled · System \(s) / Device \(d)")
+        case .enabled(true, false):
+            return l.t("Đã bật · Bộ ánh xạ hệ thống", "Enabled · System mapper")
+        case .enabled(false, true):
+            return l.t("Đã bật · Bộ ánh xạ thiết bị", "Enabled · Device mapper")
+        case .enabled(true, true):
+            return l.t("Đã bật · Bộ ánh xạ hệ thống và thiết bị", "Enabled · System and device mappers")
+        case .enabled(false, false): return unknown
         case .identity: return l.t("Ánh xạ đồng nhất", "Identity mapping")
         case .conflicting: return l.t("Không rõ · Nhật ký mâu thuẫn", "Unknown · Conflicting records")
         case .unreadable: return l.t("Không rõ · Không đọc được nhật ký", "Unknown · Log unavailable")
@@ -121,6 +141,8 @@ struct VTDDiagnosticsCard: View {
         case .completed: return l.t("Đã sao chép", "Copy completed")
         case .ready: return l.t("Luồng sẵn sàng", "Thread ready")
         case .assisted: return l.t("Đã hỗ trợ", "Assisted")
+        case .noRecord: return l.t("Không có bản ghi", "No matching record")
+        case .unavailable: return l.t("Không thể đọc nhật ký", "Log unavailable")
         case .unknown: return unknown
         }
     }
