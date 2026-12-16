@@ -849,6 +849,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         ]
         for (tab, filename) in tabs {
             viewModel.selectedTab = tab
+            if tab == .system { await viewModel.loadSystemDiagnosticsIfNeeded() }
             await captureView(mainCaptureView, to: (outputDir as NSString).appendingPathComponent(filename))
         }
 

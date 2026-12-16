@@ -3,7 +3,7 @@ import Foundation
 /// Keep the configuration on disk separate from the editable overrides. A missing
 /// source is different from a readable file with no overrides.
 public struct DriverSettings: Sendable {
-    private static let metal = "/Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS/NVMTLDriver"
+    static let metal = "/Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS/NVMTLDriver"
     private static let nvk = "/Library/GPUBundles/nvmtl/libvulkan_nouveau.dylib"
     private static let kexts = ["NVRM", "NVAccel", "NVRMFB"].map { "/Library/Extensions/\($0).kext/Contents/MacOS/\($0)" }
     private static let zink = "/Library/GPUBundles/nvmtl/zink/libnvk_zink.dylib"
@@ -35,6 +35,7 @@ public struct DriverSettings: Sendable {
     public let inherited: [String: String]
     public let supportedIDs: Set<String>
     public let zinkKeys: Set<String>
+    public let vtdPolicyKeys: Set<VTDPolicy>
 
     init(conf: String?, bootArgs: String?, keys: Set<String>, gpu: GpuHardwareInfo,
          version: String? = nil, metalInstalled: Bool = false, fileDates: [Date?] = [], root: String = "") {
@@ -44,6 +45,7 @@ public struct DriverSettings: Sendable {
         self.fileDates = fileDates
         self.conf = conf
         self.bootArgs = bootArgs
+        vtdPolicyKeys = Set(VTDPolicy.allCases.filter { keys.contains("applevtd") && keys.contains($0.rawValue) })
         let text = conf ?? ""
         overrides = ConfigEngine.readAllValues(confText: text, bootArgs: bootArgs ?? "")
         var fileValues = overrides
@@ -111,7 +113,9 @@ public struct DriverSettings: Sendable {
         }
         let installed = FileManager.default.isReadableFile(atPath: root + metal)
         if installed {
-            probe(metal, configKeys.union(["nvmultigpu"]))
+            // These conditional policies are read-only and belong exclusively to NVMTL.
+            let policyKeys = Set(VTDPolicy.allCases.map(\.rawValue))
+            probe(metal, configKeys.union(policyKeys).union(["nvmultigpu", "applevtd"]))
             probe(nvk, configKeys)
         }
         for path in kexts { probe(path, bootKeys) }

@@ -1,0 +1,197 @@
+import NVControlCore
+import SwiftUI
+
+struct VTDDiagnosticsCard: View {
+    let viewModel: AppViewModel
+    private var l: L10n { viewModel.l10n }
+
+    var body: some View {
+        ProCard(padding: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                statusRow("cpu", l.t("Dịch vụ AppleVTD", "AppleVTD service"), serviceStatus,
+                          positive: viewModel.vtd?.service == .detected)
+                statusRow("arrow.triangle.swap", l.t("Ánh xạ DMA · Trình điều khiển NVRM", "DMA remapping · NVRM driver"),
+                          dmaStatus, positive: dmaEnabled)
+                Divider()
+                DisclosureGroup(l.t("Chính sách WindowServer", "WindowServer policies")) {
+                    if let diagnostics = viewModel.vtd {
+                        policies(diagnostics)
+                    } else {
+                        Text(loading)
+                    }
+                }
+                DisclosureGroup(l.t("Chờ GPU và sao chép hiển thị", "GPU waits and display copies")) {
+                    DisplayCounterTable(interval: viewModel.counterInterval,
+                                        modes: viewModel.displayModeDescriptions, l: l)
+                }
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(NVTheme.textPrimary)
+            .tint(NVTheme.accent)
+        }
+    }
+
+    private func statusRow(_ icon: String, _ title: String, _ value: String, positive: Bool) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).frame(width: 16).foregroundStyle(NVTheme.textSecondary)
+            Text(title)
+            Spacer(minLength: 4)
+            Text(value)
+                .monospacedDigit()
+                .multilineTextAlignment(.trailing)
+                .foregroundStyle(positive ? NVTheme.accent : NVTheme.textSecondary)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var loading: String { l.t("Đang đọc…", "Reading…") }
+    private var unknown: String { l.t("Không rõ", "unknown") }
+    private var failed: String { l.t("Lỗi đọc", "Read failed") }
+
+    private var serviceStatus: String {
+        switch viewModel.vtd?.service {
+        case .detected: return l.t("Đã phát hiện", "Detected")
+        case .absent: return l.t("Không phát hiện", "Not detected")
+        case .unreadable: return failed
+        case nil: return loading
+        }
+    }
+
+    private var dmaEnabled: Bool {
+        if case .enabled = viewModel.vtd?.dma { return true }
+        return false
+    }
+
+    private var dmaStatus: String {
+        switch viewModel.vtd?.dma {
+        case let .enabled(system, device):
+            let s = system ? 1 : 0
+            let d = device ? 1 : 0
+            return l.t("Đã bật · Hệ thống \(s) / Thiết bị \(d)", "Enabled · System \(s) / Device \(d)")
+        case .identity: return l.t("Ánh xạ đồng nhất", "Identity mapping")
+        case .conflicting: return l.t("Không rõ · Nhật ký mâu thuẫn", "Unknown · Conflicting records")
+        case .unreadable: return l.t("Không rõ · Không đọc được nhật ký", "Unknown · Log unavailable")
+        case .unknown: return unknown
+        case nil: return loading
+        }
+    }
+
+    private func policies(_ diagnostics: VTDDiagnostics) -> some View {
+        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 9) {
+            GridRow {
+                Text("NVMTL")
+                Text(l.t("Tệp", "Config file"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(l.t("Điều kiện AppleVTD", "AppleVTD condition"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(l.t("Nhật ký 2 phút", "Log sample · 2 min"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .foregroundStyle(NVTheme.textSecondary)
+            ForEach(diagnostics.policies, id: \.key) { policy in
+                GridRow {
+                    Text(policy.key.rawValue)
+                        .monospaced()
+                        .fixedSize()
+                        .textSelection(.enabled)
+                    Text(policy.value ?? (diagnostics.configReadable ? "—" : failed))
+                    Text(condition(policy.condition))
+                    Text(activity(policy.activity))
+                }
+            }
+        }
+        .font(.system(size: 11.5))
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 10)
+    }
+
+    private func condition(_ condition: VTDDiagnostics.Condition) -> String {
+        switch condition {
+        case .match: return l.t("Đáp ứng", "Matched")
+        case .mismatch: return l.t("Không đáp ứng", "Unmatched")
+        case .unknown: return unknown
+        case .notRequested: return "—"
+        }
+    }
+
+    private func activity(_ activity: VTDDiagnostics.Activity) -> String {
+        switch activity {
+        case .queued: return l.t("Đã xếp hàng", "Queued")
+        case .completed: return l.t("Đã sao chép", "Copy completed")
+        case .ready: return l.t("Luồng sẵn sàng", "Thread ready")
+        case .assisted: return l.t("Đã hỗ trợ", "Assisted")
+        case .unknown: return unknown
+        }
+    }
+}
+
+private struct DisplayCounterTable: View {
+    let interval: CounterInterval
+    let modes: [String]
+    let l: L10n
+
+    private var duration: String {
+        guard let seconds = interval.seconds else { return l.t("Chưa đủ mẫu", "Insufficient samples") }
+        let time = String(format: "%.1f", seconds)
+        return l.t("Trong \(time) giây", "Last \(time) s")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Grid(alignment: .leading, horizontalSpacing: 22, verticalSpacing: 6) {
+                GridRow {
+                    Text(l.t("Bộ đếm", "Counter")).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(l.t("Tổng cộng", "Cumulative"))
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .gridColumnAlignment(.trailing)
+                    Text(duration)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .gridColumnAlignment(.trailing)
+                }
+                .foregroundStyle(NVTheme.textSecondary)
+                ForEach(DisplayCounter.allCases, id: \.self) { counter in
+                    GridRow {
+                        Text(name(counter)).help("debug." + counter.rawValue)
+                        Text(interval.totals[counter].map(String.init) ?? "—")
+                        Text(interval.changes[counter].map(String.init) ?? "—")
+                    }
+                }
+            }
+            .monospacedDigit()
+            if !modes.isEmpty {
+                Text(modes.joined(separator: "   ·   "))
+            }
+            Text(l.t("Bộ đếm hết hạn và bỏ qua có thể trùng nhau. Cả hai đều không đo số khung hình video bị mất.",
+                     "Expired and skipped copies can overlap. Neither counts dropped video frames."))
+                .foregroundStyle(NVTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.system(size: 11.5))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 10)
+    }
+
+    private func name(_ counter: DisplayCounter) -> String {
+        let wait = l.t("Chờ GPU", "GPU waits")
+        switch counter {
+        case .waits: return wait
+        case .wait4: return "\(wait) ≥ 4 ms"
+        case .wait12: return "\(wait) ≥ 12 ms"
+        case .waitFrame: return "\(wait) ≥ 16.667 ms"
+        case .timeouts: return l.t("Hết giờ GPU", "Timeouts")
+        case .expired: return l.t("Sao chép hết hạn", "Expired copies")
+        case .skipped: return l.t("Sao chép bị bỏ qua", "Skipped copies")
+        case .limit: return l.t("Giới hạn thử lại", "Retry limit")
+        case .firstLate: return l.t("Lần gọi đầu muộn", "Late first callback")
+        case .rearmLate: return l.t("Lần gọi lại muộn", "Late retry callback")
+        case .deadline: return l.t("Quá hạn lập lịch", "Scheduling deadline")
+        case .overlap: return l.t("Sao chép chồng lấn", "Overlapping copies")
+        case .rejected: return l.t("Sao chép bị từ chối", "Rejected copies")
+        case .latchTimeouts: return l.t("Hết giờ chốt khung", "Flip latch timeouts")
+        case .head0, .head1:
+            let head = counter == .head0 ? 0 : 1
+            return l.t("H\(head) · Lật khung đã xác nhận", "H\(head) · Completed copy flips")
+        }
+    }
+}

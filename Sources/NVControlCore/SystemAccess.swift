@@ -188,7 +188,7 @@ public enum SystemAccess {
         return sysctlbyname(name, &val, &size, nil, 0) == 0 ? val : nil
     }
 
-    public static func readKernelTelemetry() -> KernelTelemetry {
+    public static func readKernelTelemetry(includeDisplayCounters: Bool = false) -> KernelTelemetry {
         var t = KernelTelemetry()
         if let value = readSysctlUInt64("debug.nvrm_sys_wired_pages") {
             t.hasWiredReading = true
@@ -198,12 +198,12 @@ public enum SystemAccess {
         t.capWiredPages = readSysctlUInt64("debug.nvrm_sys_cap_pages") ?? 0
         let refusedWiredAllocs = readSysctlUInt64("debug.nvrm_sys_refused")
         t.refusedWiredAllocs = refusedWiredAllocs ?? 0
-        let surfaceGpuTimeouts = readSysctlUInt64("debug.nvaccel_surface_gpu_timeouts")
-        t.surfaceGpuTimeouts = surfaceGpuTimeouts ?? 0
-        let surfaceGpuWaits = readSysctlUInt64("debug.nvaccel_surface_gpu_waits")
-        t.surfaceGpuWaits = surfaceGpuWaits ?? 0
-        t.hasHealthReadings = refusedWiredAllocs != nil && surfaceGpuTimeouts != nil && surfaceGpuWaits != nil
-        t.surfaceGpuWaitMaxUs = readSysctlUInt64("debug.nvaccel_surface_gpu_wait_max_us") ?? 0
+        let counters = includeDisplayCounters ? DisplayCounter.allCases : [.timeouts, .waits]
+        for counter in counters {
+            t.displayCounters[counter] = readSysctlUInt64("debug." + counter.rawValue)
+        }
+        t.hasHealthReadings = refusedWiredAllocs != nil && t.displayCounters[.timeouts] != nil && t.displayCounters[.waits] != nil
+        t.measuredWaitMaxUs = readSysctlUInt64("debug.nvaccel_surface_gpu_wait_max_us")
         if let value = readSysctlUInt64("debug.nvrmfb_vram_mapped_bytes") {
             t.hasVRAMReading = true
             t.vramMappedBytes = value
@@ -1287,7 +1287,10 @@ public enum SystemAccess {
         kexts: [LoadedKextInfo],
         binaries: [DriverBinaryInfo],
         confText: String,
-        bootArgs: String
+        bootArgs: String,
+        vtd: VTDDiagnostics? = nil,
+        interval: CounterInterval? = nil,
+        displayModes: [String] = []
     ) -> String {
         let osVer = ProcessInfo.processInfo.operatingSystemVersionString
         let hostRAMGiB = Double(ProcessInfo.processInfo.physicalMemory) / (1024.0 * 1024.0 * 1024.0)
@@ -1309,6 +1312,10 @@ public enum SystemAccess {
             ""
         ]
 
+        if let vtd {
+            lines.append(contentsOf: vtd.reportLines)
+            lines.append("")
+        }
         let telemetryHeader: String
         switch smi.source {
         case .rusd: telemetryHeader = "--- Live Telemetry (RUSD / nvmtl-smi) ---"
@@ -1331,7 +1338,15 @@ public enum SystemAccess {
                             kernel.wiredMiB, kernel.peakWiredMiB, kernel.capWiredMiB, kernel.refusedWiredAllocs))
         lines.append(String(format: "NVRMFB VRAM Mapped: %.1f MiB / Budget %.1f MiB",
                             kernel.vramMappedMiB, kernel.vramBudgetMiB))
-        lines.append("NVAccel Surface GPU: waits=\(kernel.surfaceGpuWaits) timeouts=\(kernel.surfaceGpuTimeouts) max_us=\(kernel.surfaceGpuWaitMaxUs)")
+        let totals = interval?.totals ?? kernel.displayCounters
+        let waits = totals[.waits].map(String.init) ?? "unknown"
+        let timeouts = totals[.timeouts].map(String.init) ?? "unknown"
+        let maximum = kernel.measuredWaitMaxUs.map(String.init) ?? "unknown"
+        lines.append("NVAccel Surface GPU: waits=\(waits) timeouts=\(timeouts) max_us=\(maximum)")
+        if let interval { lines.append(contentsOf: interval.reportLines) }
+        for (index, mode) in displayModes.enumerated() {
+            lines.append("Display mode \(index + 1): \(mode)")
+        }
         if kernel.vramPrezeroHits > 0 || kernel.vramPrezeroMisses > 0 || kernel.vramPrezeroPoolBytes > 0 {
             lines.append(String(format: "NVRMFB VRAM Pre-Zero: hits=%llu misses=%llu (%.1f%%) pool=%.1f MiB",
                                 kernel.vramPrezeroHits, kernel.vramPrezeroMisses, kernel.vramPrezeroHitRatePct, kernel.vramPrezeroPoolMiB))
