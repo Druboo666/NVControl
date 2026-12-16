@@ -7,6 +7,17 @@ public enum ChineseStrings {
 
     static let interface: [String: String] = [
         // System diagnostics
+        "NVK · Single binary fence wait": "NVK · 单个二值栅栏等待",
+        "WindowServer condition": "WindowServer 运行条件",
+        "Current WindowServer process": "当前 WindowServer 进程记录",
+        "For a single binary fence on a graphics queue, NVK logs only the first successful timed wait call per process. It can return immediately.": "对于图形队列上的单个二值栅栏，NVK 每个进程只记录首次成功调用限时等待。调用可能立即返回。",
+        "Off by default": "默认关闭",
+        "AppleVTD not detected": "未检测到 AppleVTD",
+        "Another process selected": "指定了其他进程",
+        "Timed wait called": "已调用限时等待",
+        "Stale record": "记录已过期",
+        "Record from another process": "来自其他进程的记录",
+        "Unverified": "无法核实",
         "Enabled · System mapper": "已启用 · 系统映射器",
         "Enabled · Device mapper": "已启用 · 设备映射器",
         "Enabled · System and device mappers": "已启用 · 系统和设备映射器",
