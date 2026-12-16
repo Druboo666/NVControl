@@ -7,6 +7,17 @@ public enum RussianStrings {
 
     static let interface: [String: String] = [
         // System diagnostics
+        "NVK · Single binary fence wait": "NVK · Ожидание одного двоичного барьера",
+        "WindowServer condition": "Условие для WindowServer",
+        "Current WindowServer process": "Текущий процесс WindowServer",
+        "For a single binary fence on a graphics queue, NVK logs only the first successful timed wait call per process. It can return immediately.": "Для одного двоичного барьера в графической очереди NVK регистрирует только первый успешный вызов ожидания с тайм-аутом в процессе. Вызов может завершиться сразу.",
+        "Off by default": "По умолчанию выключено",
+        "AppleVTD not detected": "AppleVTD не обнаружена",
+        "Another process selected": "Выбран другой процесс",
+        "Timed wait called": "Вызвано ожидание с тайм-аутом",
+        "Stale record": "Устаревшая запись",
+        "Record from another process": "Запись другого процесса",
+        "Unverified": "Не удалось проверить",
         "Enabled · System mapper": "Включено · Системное сопоставление",
         "Enabled · Device mapper": "Включено · Сопоставление устройства",
         "Enabled · System and device mappers": "Включено · Системное и аппаратное сопоставление",

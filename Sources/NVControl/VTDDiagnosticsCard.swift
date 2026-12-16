@@ -30,6 +30,13 @@ struct VTDDiagnosticsCard: View {
                         Text(loading)
                     }
                 }
+                DisclosureGroup(l.t("NVK · Chờ một hàng rào nhị phân", "NVK · Single binary fence wait")) {
+                    if let diagnostics = viewModel.vtd {
+                        fenceDetails(diagnostics)
+                    } else {
+                        Text(loading)
+                    }
+                }
                 DisclosureGroup(l.t("Chờ GPU và sao chép hiển thị", "GPU waits and display copies")) {
                     DisplayCounterTable(interval: viewModel.counterInterval,
                                         modes: viewModel.displayModeDescriptions, l: l)
@@ -147,6 +154,51 @@ struct VTDDiagnosticsCard: View {
         case .noRecord: return l.t("Không có bản ghi", "No matching record")
         case .unavailable: return l.t("Không thể đọc nhật ký", "Log unavailable")
         case .unknown: return unknown
+        }
+    }
+
+    private func fenceDetails(_ diagnostics: VTDDiagnostics) -> some View {
+        let fence = diagnostics.fence
+        return VStack(alignment: .leading, spacing: 8) {
+            LabeledContent {
+                Text(fence.value ?? (diagnostics.configReadable ? "—" : failed))
+                    .textSelection(.enabled)
+            } label: {
+                Text(NVKFenceDiagnostics.key).monospaced().textSelection(.enabled)
+            }
+            LabeledContent(l.t("Điều kiện cho WindowServer", "WindowServer condition"),
+                           value: fenceCondition(fence.condition))
+            LabeledContent(l.t("Tiến trình WindowServer hiện tại", "Current WindowServer process"),
+                           value: fenceActivity(fence.activity))
+            Text(l.t("Trên hàng đợi đồ họa, NVK chỉ ghi lần gọi chờ có thời hạn thành công đầu tiên cho mỗi tiến trình. Lệnh có thể trả về ngay.",
+                     "For a single binary fence on a graphics queue, NVK logs only the first successful timed wait call per process. It can return immediately."))
+                .foregroundStyle(NVTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.system(size: 11.5))
+        .padding(.top, 10)
+    }
+
+    private func fenceCondition(_ state: NVKFenceDiagnostics.Condition) -> String {
+        switch state {
+        case .defaultOff: return l.t("Tắt theo mặc định", "Off by default")
+        case .matched: return condition(.match)
+        case .serviceAbsent: return l.t("Không phát hiện AppleVTD", "AppleVTD not detected")
+        case .otherProcess: return l.t("Chọn tiến trình khác", "Another process selected")
+        case .eventWaitDisabled: return "NVRM_EVENT_WAIT=0"
+        case .optionNotDetected: return condition(.optionNotDetected)
+        case .unknown: return unknown
+        }
+    }
+
+    private func fenceActivity(_ state: NVKFenceDiagnostics.Activity) -> String {
+        switch state {
+        case .called: return l.t("Đã gọi chờ có thời hạn", "Timed wait called")
+        case .noRecord: return activity(.noRecord)
+        case .stale: return l.t("Bản ghi đã cũ", "Stale record")
+        case .otherProcess: return l.t("Bản ghi từ tiến trình khác", "Record from another process")
+        case .unverified: return l.t("Không thể xác minh", "Unverified")
+        case .unavailable: return activity(.unavailable)
         }
     }
 }

@@ -11,6 +11,17 @@ public enum BanglaStrings {
 
     static let interface: [String: String] = [
         // System diagnostics
+        "NVK · Single binary fence wait": "NVK · একক বাইনারি ফেন্সের জন্য অপেক্ষা",
+        "WindowServer condition": "WindowServer-এর শর্ত",
+        "Current WindowServer process": "বর্তমান WindowServer প্রক্রিয়া",
+        "For a single binary fence on a graphics queue, NVK logs only the first successful timed wait call per process. It can return immediately.": "গ্রাফিক্স কিউতে একক বাইনারি ফেন্সের জন্য NVK প্রতি প্রক্রিয়ায় শুধু প্রথম সফল সময়সীমাবদ্ধ অপেক্ষার কলটি নথিভুক্ত করে। কলটি সঙ্গে সঙ্গেই ফিরতে পারে।",
+        "Off by default": "ডিফল্টভাবে বন্ধ",
+        "AppleVTD not detected": "AppleVTD শনাক্ত হয়নি",
+        "Another process selected": "অন্য প্রক্রিয়া নির্বাচিত",
+        "Timed wait called": "সময়সীমাবদ্ধ অপেক্ষার কল হয়েছে",
+        "Stale record": "পুরোনো রেকর্ড",
+        "Record from another process": "অন্য প্রক্রিয়ার রেকর্ড",
+        "Unverified": "যাচাই করা যায়নি",
         "Enabled · System mapper": "সক্রিয় · সিস্টেম ম্যাপার",
         "Enabled · Device mapper": "সক্রিয় · ডিভাইস ম্যাপার",
         "Enabled · System and device mappers": "সক্রিয় · সিস্টেম ও ডিভাইস ম্যাপার",
