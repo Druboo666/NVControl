@@ -38,7 +38,7 @@ struct MenuBarPopoverView: View {
                     .frame(minWidth: 38)
                 Button {
                     let lines = [viewModel.gpuInfo.displayName,
-                                 temperatureText, loadText, powerText] + rows.map { "\($0.title)  \($0.value)" }
+                                 "\(coreTitle)  \(temperatureText)", loadText, instantPower] + rows.map { "\($0.title)  \($0.value)" }
                     NSPasteboard.general.clearContents()
                     copied = NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
                 } label: {
@@ -59,15 +59,15 @@ struct MenuBarPopoverView: View {
                 let temp = viewModel.smi.temperatureC ?? 0
                 let tempTint: Color = temp >= 88 ? NVTheme.danger : (temp >= 78 ? NVTheme.warning : NVTheme.accent)
                 RadialGaugeView(
-                    title: l.t("Nhiệt độ", "Temp"),
+                    title: coreTitle,
                     valueText: viewModel.smi.temperatureC.map { degrees($0) + "°" } ?? "—",
                     unitText: temperatureUnit.symbol,
-                    subText: viewModel.smi.powerW.map { String(format: "%.1f W", $0) }
-                        ?? (viewModel.smi.source == .iokit ? "IOKit" : "—"),
+                    subText: instantPower,
                     progress: min(max((temp - 20) / 75.0, 0), 1),
                     tint: tempTint,
                     size: 84
                 )
+                .minimumScaleFactor(0.8)
 
                 Rectangle().fill(NVTheme.hairline).frame(width: 1, height: 80)
 
@@ -215,6 +215,8 @@ struct MenuBarPopoverView: View {
     }
 
     private var temperatureUnit: UnitTemperature { UnitTemperature(forLocale: .autoupdatingCurrent) }
+    private var coreTitle: String { l.t("Nhiệt độ lõi", "Core temperature") }
+    private var instantPower: String { l.t("Công suất tức thời", "Instant Power") + "  " + powerText }
     private func degrees(_ value: Double) -> String {
         let reading = Measurement(value: value, unit: UnitTemperature.celsius).converted(to: temperatureUnit)
         return String(format: "%.0f", reading.value)
@@ -241,7 +243,6 @@ struct MenuBarPopoverView: View {
         }
         let clock = smi.memoryClockMHz.map { "\($0) MHz" }
         let temp = sensors.memoryTemperature.map { degrees(Double($0)) + " " + temperatureUnit.symbol }
-        let memory = [clock, temp].compactMap { $0 }.joined(separator: "  ·  ")
         var limit = "—"
         if let cap = smi.powerLimitEnforcedW, cap > 0 {
             limit = String(format: "%.0f W", cap)
@@ -257,11 +258,13 @@ struct MenuBarPopoverView: View {
         }.joined(separator: "  ·  ")
         func pct(_ value: Int?) -> String { value.map { "\($0)%" } ?? "—" }
         let watts = sensors.averagePowerW.map { String(format: "%.1f W", $0) }
-        let memoryTitle = temp == nil ? l.t("Xung bộ nhớ", "Memory clock") : l.t("Bộ nhớ", "Memory")
         // Keep the rows in the same slots even when a sensor misses an update.
         return [
             Row(title: l.t("VRAM đang dùng", "VRAM in use"), symbol: "memorychip", value: vram ?? "—"),
-            Row(title: memoryTitle, symbol: "waveform.path.ecg", value: memory.isEmpty ? "—" : memory),
+            Row(title: l.t("Nhiệt độ VRAM", "VRAM temperature"), symbol: "thermometer.medium",
+                value: temp ?? l.t("Không có dữ liệu", "Not reported"),
+                tint: temp == nil ? NVTheme.textSecondary : NVTheme.textPrimary),
+            Row(title: l.t("Xung bộ nhớ", "Memory clock"), symbol: "waveform.path.ecg", value: clock ?? "—"),
             Row(title: l.t("Giới hạn công suất", "Power limit"), symbol: "bolt", value: limit),
             Row(title: l.t("Công suất trung bình", "Average GPU power"), symbol: "bolt.circle", value: watts ?? "—"),
             Row(title: l.t("Quạt GPU", "GPU fans"), symbol: "fan", value: rpm.isEmpty ? "—" : rpm),

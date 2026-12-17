@@ -304,6 +304,8 @@ public enum RussianStrings {
         "Copy readings": "Скопировать показания",
         "VRAM in use": "Занято VRAM",
         "VRAM temperature": "Температура VRAM",
+        "Core temperature": "Температура ядра",
+        "Not reported": "Нет данных",
         "Memory clock": "Частота памяти",
         "Power limit": "Лимит мощности",
         "Stopped": "Остановлен",

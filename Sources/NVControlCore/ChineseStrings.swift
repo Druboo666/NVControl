@@ -304,6 +304,8 @@ public enum ChineseStrings {
         "Copy readings": "复制读数",
         "VRAM in use": "显存占用",
         "VRAM temperature": "显存温度",
+        "Core temperature": "核心温度",
+        "Not reported": "未上报",
         "Memory clock": "显存频率",
         "Power limit": "功率上限",
         "Stopped": "停转",

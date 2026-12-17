@@ -366,7 +366,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         DistributedNotificationCenter.default().removeObserver(self)
 
-        if isDemoOnlyProcess {
+        if menuPanel != nil {
+            // Supply a first reading on immediate reopen, even if the panel
+            // was open longer than the agent's preview lifetime.
+            if let data = try? JSONEncoder().encode(viewModel.menuSensors) {
+                FileHandle.standardOutput.write(Data("NVControlSensors:\(data.base64EncodedString())\n".utf8))
+            }
+        } else if isDemoOnlyProcess {
             standaloneDemo?.closeDemo()
         } else if isUIWindowProcess {
             viewModel.shutdown()
@@ -512,7 +518,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func menuButtonPressed(_ button: NSStatusBarButton) {
         guard !handingOff, let window = button.window else { return }
         if let panelProcess, panelProcess.isRunning {
-            panelProcess.terminate()
+            if NSRunningApplication(processIdentifier: panelProcess.processIdentifier)?.terminate() != true {
+                panelProcess.terminate()
+            }
             return
         }
         guard let executable = Bundle.main.executableURL else { return }
@@ -532,11 +540,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.terminationHandler = { [weak self] child in
             let success = child.terminationReason == .exit && child.terminationStatus == 0
             let data = response.fileHandleForReading.readDataToEndOfFile()
-            let line = String(decoding: data, as: UTF8.self).split(separator: "\n").last
+            let lines = String(decoding: data, as: UTF8.self).split(separator: "\n")
+            let line = lines.first { $0.hasPrefix("NVControlMenu:") }
+            let seed = lines.last { $0.hasPrefix("NVControlSensors:") }
+                .flatMap { Data(base64Encoded: String($0.dropFirst("NVControlSensors:".count))) }
+                .flatMap { try? JSONDecoder().decode(MenuSensors.self, from: $0) }
             Task { @MainActor in
                 guard let self, self.panelProcess === child else { return }
                 self.panelProcess = nil
-                guard success, !self.handingOff, let line, line.hasPrefix("NVControlMenu:") else { return }
+                guard success, !self.handingOff else { return }
+                if let seed { self.menuSeed = seed }
+                guard let line else { return }
                 let command = String(line.dropFirst("NVControlMenu:".count))
                 switch command {
                 case "open": self.launchOrFocusUIWindow()

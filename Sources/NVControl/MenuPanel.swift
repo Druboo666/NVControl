@@ -13,7 +13,7 @@ final class MenuPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 
     init(viewModel: AppViewModel, anchor: NSPoint) {
-        super.init(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 610),
+        super.init(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 632),
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         self.anchor = anchor
         let screen = NSScreen.screens.first { $0.frame.contains(NSPoint(x: anchor.x, y: anchor.y - 1)) }
@@ -42,7 +42,7 @@ final class MenuPanel: NSPanel {
         contentViewController = host
         // Pick a stable height once, before ordering the window on screen.
         // Short displays and extra fan controllers can scroll inside the panel.
-        resize(to: 610)
+        resize(to: 632)
         outsideClick = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
             [weak self] _ in self?.close()
         }
