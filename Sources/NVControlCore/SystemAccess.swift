@@ -392,7 +392,12 @@ public enum SystemAccess {
         return readGpuMemory(registryID: id).bar1.sizeMB
     }
 
-    static func readBar1Info(property: (String) -> Any?) -> Bar1Info {
+    static func readBar1Info(pciProperty: (String) -> Any?,
+                             legacyProperty: (String) -> Any? = { _ in nil }) -> Bar1Info {
+        func property(_ key: String) -> Any? {
+            pciProperty(key) ?? legacyProperty(key)
+        }
+
         func positiveNumber(_ raw: Any?) -> Int? {
             guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
                   let value = Int(exactly: number), value > 0 else { return nil }
@@ -403,6 +408,19 @@ public enum SystemAccess {
         let offsets = property("Capability Offsets") as? [String: Any]
         let state = (property("nvrm-rebar") as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var info = Bar1Info()
+        // Only trust direct properties on the selected GPU's PCI device. A child
+        // service may describe an IOVA or a mapping from before BAR resizing.
+        if let number = pciProperty("nvrm-bar1-addr") as? NSNumber,
+           CFGetTypeID(number) != CFBooleanGetTypeID(),
+           !["f", "d"].contains(String(cString: number.objCType)),
+           let address = UInt64(exactly: number), address > 0 {
+            info.physicalAddress = address
+        }
+        switch pciProperty("nvrm-above-4g") as? String {
+        case "yes": info.above4G = true
+        case "no": info.above4G = false
+        default: break
+        }
         // Older drivers expose the live size only in the PCI profile or NVRM's BAR table.
         info.sizeMB = positiveNumber(property("nvrm-bar1-mb"))
             ?? positiveNumber(profile?["bar1-mb"])
@@ -457,7 +475,10 @@ public enum SystemAccess {
         let total = totalVramMB(totalMB: property("VRAM,totalMB") as? NSNumber,
                                 totalBytes: property("VRAM,totalsize") as? NSNumber,
                                 statisticsBytes: stats?["vramTotalBytes"] as? NSNumber)
-        return (total, readBar1Info(property: property), registryID)
+        let bar = readBar1Info(pciProperty: { key in
+            IORegistryEntryCreateCFProperty(pci, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+        }, legacyProperty: property)
+        return (total, bar, registryID)
     }
 
     static let versionPath = "/Library/NullMoth/driver-version"
@@ -1332,6 +1353,8 @@ public enum SystemAccess {
             "VRAM: \(gpu.totalVramMB > 0 ? "\(gpu.totalVramMB) MB" : "unknown")",
             "Metal Working Set: \(gpu.recommendedVramMB) MB (detected=\(gpu.metalDetected), tensorCores=\(gpu.hasTensorCores))",
             "BAR1 Aperture: \(gpu.bar1.sizeLabel ?? "unknown")",
+            "BAR1 CPU physical base: \(gpu.bar1.addressLabel ?? "unknown")",
+            "Above 4G (observed PCI mapping >= 4 GiB): \(gpu.bar1.above4G.map { $0 ? "yes" : "no" } ?? "unknown")",
             "ReBAR (runtime): \(gpu.bar1.runtimeState.rawValue)",
             "ReBAR capability: \(gpu.bar1.hasRebarCapability.map { $0 ? "yes" : "no" } ?? "unknown")",
             "ReBAR (firmware): \(gpu.bar1.firmwareState.rawValue)",

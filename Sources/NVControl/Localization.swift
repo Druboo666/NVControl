@@ -89,6 +89,19 @@ struct L10n: Sendable {
         return "BAR1 \(size)  ·  \(status)"
     }
 
+    func bar1Mapping(_ bar: Bar1Info) -> String {
+        let unknown = t("Chưa rõ", "Unknown")
+        let address = bar.addressLabel ?? unknown
+        let mapped = bar.above4G.map { $0 ? t("Có", "Yes") : t("Không", "No") } ?? unknown
+        return t("Địa chỉ BAR1 \(address)  ·  Above 4G \(mapped)",
+                 "BAR1 base \(address)  ·  Above 4G \(mapped)")
+    }
+
+    var bar1MappingHelp: String {
+        t("BAR1 là địa chỉ vật lý CPU. Above 4G cho biết trình điều khiển có quan sát thấy cửa sổ PCI ở địa chỉ từ 4 GiB trở lên hay không. Cần kiểm tra riêng thiết lập BIOS.",
+          "BAR1 shows the CPU physical base address. Above 4G reports whether the driver observed a PCI window at or above 4 GiB. Check the BIOS setting separately.")
+    }
+
     func presetName(_ preset: PerformancePreset) -> String {
         switch preset.id {
         case "balanced-apps": return t("Cân bằng", "Balanced")

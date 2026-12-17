@@ -498,6 +498,8 @@ final class NVControlCoreTests: XCTestCase {
             key == "nvrm-bars" ? "bar1@0x14:0x80000000+0x10000000" : nil
         }
         XCTAssertEqual(gpu.bar1.sizeLabel, "256 MiB")
+        XCTAssertNil(gpu.bar1.physicalAddress)
+        XCTAssertNil(gpu.bar1.above4G)
         XCTAssertNil(gpu.bar1.hasRebarCapability)
         XCTAssertEqual(gpu.bar1.runtimeState, .unknown)
         XCTAssertNil(gpu.bar1.driverExpansion)
@@ -511,8 +513,78 @@ final class NVControlCoreTests: XCTestCase {
             confText: "", bootArgs: ""
         )
         XCTAssertTrue(report.contains("BAR1 Aperture: 256 MiB"))
+        XCTAssertTrue(report.contains("BAR1 CPU physical base: unknown"))
+        XCTAssertTrue(report.contains("Above 4G (observed PCI mapping >= 4 GiB): unknown"))
         XCTAssertTrue(report.contains("ReBAR (firmware): unknown"))
         XCTAssertFalse(report.contains("Small-BAR"))
+    }
+
+    func testBar1PhysicalAddressPreservesUInt64AndIsIndependentOfRebar() {
+        let properties: [String: Any] = [
+            "nvrm-bar1-addr": NSNumber(value: UInt64(0xF123_4567_8000_0000)),
+            "nvrm-above-4g": "yes", "nvrm-rebar": "none", "nvrm-bar1-mb": 256
+        ]
+        var gpu = GpuHardwareInfo()
+        gpu.bar1 = SystemAccess.readBar1Info { properties[$0] }
+        XCTAssertEqual(gpu.bar1.addressLabel, "0xF123456780000000")
+        XCTAssertEqual(gpu.bar1.above4G, true)
+        XCTAssertEqual(gpu.bar1.runtimeState, .unavailable)
+        XCTAssertTrue(gpu.isSmallBar)
+        let report = SystemAccess.buildSanitizedDiagnosticsReport(
+            gpu: gpu, smi: SmiSnapshot(), kernel: KernelTelemetry(), kexts: [], binaries: [],
+            confText: "", bootArgs: ""
+        )
+        XCTAssertTrue(report.contains("BAR1 CPU physical base: 0xF123456780000000"))
+        XCTAssertTrue(report.contains("Above 4G (observed PCI mapping >= 4 GiB): yes"))
+    }
+
+    func testInvalidPciPropertiesStayUnknown() {
+        for invalid: Any in [0, -1, true, 4096.0, 1.25, "0x100000000", NSNull()] as [Any] {
+            let bar = SystemAccess.readBar1Info { _ in invalid }
+            XCTAssertNil(bar.physicalAddress)
+            XCTAssertNil(bar.addressLabel)
+            XCTAssertNil(bar.above4G)
+        }
+        for value in ["", "1", "off", "YES", " maybe "] {
+            let bar = SystemAccess.readBar1Info { $0 == "nvrm-above-4g" ? value : nil }
+            XCTAssertNil(bar.above4G)
+        }
+    }
+
+    func testAbove4GRequiresExplicitDriverEvidence() {
+        let addressOnly = SystemAccess.readBar1Info { key in
+            switch key {
+            case "nvrm-bar1-addr": return UInt64(0x1_0000_0000)
+            case "nvrm-bar1-mb": return 8192
+            default: return nil
+            }
+        }
+        XCTAssertEqual(addressOnly.addressLabel, "0x100000000")
+        XCTAssertNil(addressOnly.above4G)
+        let no = SystemAccess.readBar1Info { $0 == "nvrm-above-4g" ? "no" : nil }
+        XCTAssertEqual(no.above4G, false)
+        XCTAssertNil(no.physicalAddress)
+    }
+
+    func testBar1MappingOnlyUsesSelectedPciDevice() {
+        let devices: [[String: Any]] = [
+            ["nvrm-bar1-addr": UInt64(0x7C00_0000_00), "nvrm-above-4g": "yes"],
+            ["nvrm-bar1-addr": UInt64(0x8000_0000), "nvrm-above-4g": "no"],
+            ["nvrm-gpu-profile": ["bar1-mb": 512, "bar1-addr": 4096], "IOVA": 4096]
+        ]
+        func read(_ selected: Int) -> Bar1Info {
+            SystemAccess.readBar1Info(pciProperty: { devices[selected][$0] },
+                                      legacyProperty: { devices[0][$0] })
+        }
+        XCTAssertEqual(read(0).addressLabel, "0x7C00000000")
+        XCTAssertEqual(read(1).addressLabel, "0x80000000")
+        XCTAssertEqual(read(1).above4G, false)
+        XCTAssertEqual(read(2).sizeMB, 512)
+        XCTAssertNil(read(2).physicalAddress)
+        XCTAssertNil(read(2).above4G)
+        let missing = SystemAccess.readGpuMemory(registryID: 0)
+        XCTAssertNil(missing.bar1.physicalAddress)
+        XCTAssertNil(missing.bar1.above4G)
     }
 
     func testRebarCapabilityAndProfileDoNotImplyFirmwareState() {

@@ -270,6 +270,10 @@ public struct Bar1Info: Equatable, Sendable {
     // NVRM can resize BAR1 after firmware handoff. Only the live window
     // determines how much memory the application's presets can map.
     public var sizeMB: Int?
+    /// Final CPU physical address of BAR1, in bytes. Independent of DMA mappings.
+    public var physicalAddress: UInt64?
+    /// Driver evidence of a PCI window at or above 4 GiB, independent of ReBAR.
+    public var above4G: Bool?
     public var firmwareState: FirmwareState = .unknown
     public var firmwareMB: Int?
     public var maximumMB: Int?
@@ -296,6 +300,10 @@ public struct Bar1Info: Equatable, Sendable {
     }
 
     public var sizeLabel: String? { Self.formatSize(sizeMB) }
+    public var addressLabel: String? {
+        guard let physicalAddress, physicalAddress != 0 else { return nil }
+        return "0x" + String(physicalAddress, radix: 16, uppercase: true)
+    }
     public var maximumLabel: String? { Self.formatSize(maximumMB) }
 
     private static func formatSize(_ mb: Int?) -> String? {
