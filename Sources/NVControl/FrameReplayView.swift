@@ -214,8 +214,8 @@ struct FrameReplayView: View {
                         .fill(color.opacity(active ? 0.21 : 0.08))
                         .frame(width: geo.size.width * fraction)
                     if active {
-                        Capsule().fill(color).frame(width: 3, height: geo.size.height)
-                            .offset(x: (geo.size.width-3) * fraction)
+                        Capsule().fill(color).frame(width: 9, height: 3)
+                            .offset(x: (geo.size.width-9) * fraction, y: geo.size.height-4)
                     }
                 }
             }

@@ -7,6 +7,14 @@ public enum RussianStrings {
 
     static let interface: [String: String] = [
         // System diagnostics
+        "High-frequency logging may affect playback. Timings overlap.": "Частое журналирование может влиять на видео. Замеры пересекаются.",
+        "Counters only. Detailed timing adds logging overhead.": "Только счётчики. Подробные замеры увеличат нагрузку.",
+        "Detailed timing": "Детальные замеры",
+        "Surface sync marks": "Метки синхронизации",
+        "WindowServer marks pending and ready surfaces. One frame can have multiple marks.": "WindowServer отмечает ожидающие и готовые поверхности. На один кадр может быть несколько меток.",
+        "Successful waits for the GPU to finish compositing before presentation.": "Число успешных ожиданий завершения композиции на GPU перед показом.",
+        "Buffered flips confirmed across outputs. Panel scanout is unmeasured.": "Подтверждённые смены буферов всех выходов. Развёртка не измерялась.",
+        "Activity per second · Mean copy time": "Активность в секунду и время копирования",
         "P010 binding": "Привязка P010",
         "First observed P010 binding to commit of the same command. No matched video input is shown as a dash.": "От первого наблюдения привязки P010 до отправки той же команды. Прочерк означает отсутствие пары.",
         "AppleVTD at launch · {0} · Configured {1} · Supplied {2}": "AppleVTD при запуске · {0} · Настроено {1} · Добавлено {2}",

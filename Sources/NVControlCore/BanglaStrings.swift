@@ -11,6 +11,14 @@ public enum BanglaStrings {
 
     static let interface: [String: String] = [
         // System diagnostics
+        "High-frequency logging may affect playback. Timings overlap.": "ঘন ঘন লগে প্লেব্যাক প্রভাবিত হতে পারে। সময়গুলো যোগ করবেন না।",
+        "Counters only. Detailed timing adds logging overhead.": "শুধু কাউন্টার। বিস্তারিত সময় মাপলে অতিরিক্ত লগ তৈরি হয়।",
+        "Detailed timing": "বিস্তারিত সময়",
+        "Surface sync marks": "সিঙ্ক চিহ্ন",
+        "WindowServer marks pending and ready surfaces. One frame can have multiple marks.": "WindowServer অপেক্ষমাণ ও প্রস্তুত সারফেস চিহ্নিত করে। একটি ফ্রেমে একাধিক চিহ্ন থাকতে পারে।",
+        "Successful waits for the GPU to finish compositing before presentation.": "প্রদর্শনের আগে GPU কম্পোজিশন শেষ হওয়া পর্যন্ত সফল অপেক্ষার সংখ্যা।",
+        "Buffered flips confirmed across outputs. Panel scanout is unmeasured.": "সব আউটপুটে নিশ্চিত বাফার ফ্লিপ। প্যানেল স্ক্যান মাপা হয়নি।",
+        "Activity per second · Mean copy time": "প্রতি সেকেন্ডের কার্যকলাপ ও গড় কপি সময়",
         "P010 binding": "P010 বাইন্ডিং",
         "First observed P010 binding to commit of the same command. No matched video input is shown as a dash.": "একই কমান্ডে প্রথম দেখা P010 বাইন্ডিং থেকে জমা পর্যন্ত সময়। মিল না থাকলে ড্যাশ দেখায়।",
         "AppleVTD at launch · {0} · Configured {1} · Supplied {2}": "চালুর সময় AppleVTD · {0} · কনফিগার করা {1} · চালক যোগ করেছে {2}",
