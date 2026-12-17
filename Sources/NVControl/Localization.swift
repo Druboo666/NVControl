@@ -164,6 +164,7 @@ struct L10n: Sendable {
             case VTDPolicy.readyBatch.rawValue: return "Gửi theo lô đã sẵn sàng"
             case VTDPolicy.peer.rawValue: return "Ghép cặp lệnh gọi lại"
             case VTDPolicy.sweep.rawValue: return "Dọn dẹp chủ động P010"
+            case DriverSettings.reservedTail: return "Gửi phần cuối đã dành chỗ"
             case NVKFenceDiagnostics.key: return "NVK · Chờ một hàng rào nhị phân"
             default: break
             }

@@ -4,6 +4,8 @@ import SwiftUI
 
 struct MainWindowView: View {
     @Bindable var viewModel: AppViewModel
+    @State private var showFrameFlow = false
+    @State private var flow = FrameFlowModel()
 
     private var l: L10n { viewModel.l10n }
 
@@ -20,6 +22,9 @@ struct MainWindowView: View {
         .preferredColorScheme(.dark)
         .sheet(isPresented: $viewModel.showReviewSheet) {
             ReviewApplySheet(viewModel: viewModel)
+        }
+        .sheet(isPresented: $showFrameFlow) {
+            FrameFlowPanel(model: flow, l: l, visible: viewModel.isMainWindowVisible)
         }
     }
 
@@ -161,6 +166,21 @@ struct MainWindowView: View {
                             .foregroundStyle(NVTheme.textSecondary)
                     }
                     Spacer()
+                    if viewModel.selectedTab == .dashboard || viewModel.selectedTab == .system {
+                        Button {
+                            flow = FrameFlowModel()
+                            showFrameFlow = true
+                        } label: {
+                            Label(l.flowTitle, systemImage: "waveform.path.ecg")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(NVTheme.accent)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .background(NVTheme.accentSoft, in: RoundedRectangle(cornerRadius: 7))
+                        }
+                        .keyboardShortcut("f", modifiers: [.command, .shift])
+                        .buttonStyle(.plain)
+                    }
                     Button {
                         Task { await viewModel.reloadConfigAndSystem(keepEdits: true) }
                     } label: {

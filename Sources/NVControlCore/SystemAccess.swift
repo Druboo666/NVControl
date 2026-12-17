@@ -172,7 +172,7 @@ public enum SystemAccess {
 
     // MARK: - Fast Native Sysctl Reads
 
-    private static func readSysctlUInt64(_ name: String) -> UInt64? {
+    static func readSysctlUInt64(_ name: String) -> UInt64? {
         var val: UInt64 = 0
         var size = MemoryLayout<UInt64>.size
         guard sysctlbyname(name, &val, &size, nil, 0) == 0 else { return nil }
@@ -182,7 +182,7 @@ public enum SystemAccess {
         return val
     }
 
-    private static func readSysctlInt32(_ name: String) -> Int32? {
+    static func readSysctlInt32(_ name: String) -> Int32? {
         var val: Int32 = 0
         var size = MemoryLayout<Int32>.size
         return sysctlbyname(name, &val, &size, nil, 0) == 0 ? val : nil

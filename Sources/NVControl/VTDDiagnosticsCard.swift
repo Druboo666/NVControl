@@ -90,45 +90,23 @@ struct VTDDiagnosticsCard: View {
 
 private struct WindowServerPolicyCard: View {
     let viewModel: AppViewModel
-    @State private var section = "settings"
     private var l: L10n { viewModel.l10n }
 
     var body: some View {
         ProGroupCard(title: l.t("Chính sách WindowServer", "WindowServer policies"), icon: "slider.horizontal.3") {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 12) {
-                    ProPillSelector(
-                        options: [("settings", l.t("Cài đặt", "Policy settings")),
-                                  ("activity", l.t("Hoạt động", "Runtime records"))],
-                        selection: $section
-                    )
-                    Spacer(minLength: 4)
-                    if section == "settings" {
-                        Text(l.t("Đăng xuất rồi đăng nhập lại sau khi lưu.", "Log out and back in after saving."))
-                            .multilineTextAlignment(.trailing)
-                    } else if let date = viewModel.vtd?.sampledAt {
-                        Text(date, style: .time)
-                    }
-                }
-                .font(.system(size: 11.5))
-                .foregroundStyle(NVTheme.textSecondary)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                if section == "settings" {
-                    ForEach(DriverCatalog.windowServer) { descriptor in
-                        VStack(spacing: 0) {
-                            policyDivider
-                            PolicySettingRow(descriptor: descriptor, viewModel: viewModel)
-                        }
-                    }
-                } else {
-                    policyDivider
+                VTDGroupRow(viewModel: viewModel)
+                policyDivider
+                DisclosureGroup(l.t("Điều kiện và hoạt động", "Conditions and runtime records")) {
                     if let diagnostics = viewModel.vtd {
                         records(diagnostics)
                     } else {
                         Text(l.pendingReading).foregroundStyle(NVTheme.textSecondary).padding(16)
                     }
                 }
+                .tint(NVTheme.accent)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 11)
             }
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(NVTheme.textPrimary)
@@ -137,7 +115,22 @@ private struct WindowServerPolicyCard: View {
 
     private func records(_ diagnostics: VTDDiagnostics) -> some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let launch = diagnostics.launch {
+                let service = launch.service == 1 ? l.t("Đã phát hiện", "Detected") :
+                    (launch.service == 0 ? l.t("Không phát hiện", "Not detected") : l.flowMissing)
+                let configured = launch.configured.nonzeroBitCount
+                let supplied = launch.supplied.nonzeroBitCount
+                Text(l.t("AppleVTD khi khởi động · \(service) · Cấu hình \(configured) · Tự bổ sung \(supplied)",
+                         "AppleVTD at launch · \(service) · Configured \(configured) · Supplied \(supplied)"))
+                    .help("configured=\(launch.configured) supplied=\(launch.supplied) readable=\(launch.readable ? 1 : 0)")
+            } else if viewModel.driver?.automaticVTDKeys.isEmpty == false {
+                LabeledContent("WindowServer · AppleVTD", value: l.flowMissing)
+            }
             policies(diagnostics)
+            if viewModel.driver?.reservedTailSupported == true || diagnostics.reservedTail != nil {
+                LabeledContent(DriverSettings.reservedTail, value: diagnostics.reservedTail ?? (diagnostics.reservedTailAutomatic ? l.autoVTD : "—"))
+                    .font(.system(size: 11.5, design: .monospaced))
+            }
             if let count = diagnostics.fifthDirectCount {
                 Text(l.t("P010 · Lần truyền trực tiếp thứ năm · Tổng của tiến trình khi lấy mẫu \(count)",
                          "P010 fifth direct transfer · Process total at sample \(count)"))
@@ -184,7 +177,7 @@ private struct WindowServerPolicyCard: View {
                         .fixedSize()
                         .textSelection(.enabled)
                     Text(l.capability(policy.supported))
-                    Text(policy.value ?? (diagnostics.configReadable ? "—" : l.unavailableReading))
+                    Text(policy.value.map { $0.isEmpty ? "\"\"" : $0 } ?? (policy.automatic ? l.autoVTD : diagnostics.configReadable ? "—" : l.unavailableReading))
                     Text(condition(policy.condition))
                         .help(policy.blockedBy.map(l.policyRequirement) ?? condition(policy.condition))
                     Text(activity(policy.activity))
@@ -228,7 +221,7 @@ private struct WindowServerPolicyCard: View {
             LabeledContent(l.t("Hỗ trợ chờ / dùng lại bộ đếm", "Wait / counter reuse capability"),
                            value: "\(l.capability(fence.waitSupported)) / \(l.capability(fence.reuseSupported))")
             LabeledContent {
-                Text(fence.value ?? (diagnostics.configReadable ? "—" : l.unavailableReading))
+                Text(fence.value ?? (fence.automatic ? l.autoVTD : diagnostics.configReadable ? "—" : l.unavailableReading))
                     .textSelection(.enabled)
             } label: {
                 Text(NVKFenceDiagnostics.key).monospaced().textSelection(.enabled)

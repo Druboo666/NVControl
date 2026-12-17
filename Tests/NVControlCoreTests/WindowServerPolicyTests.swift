@@ -17,7 +17,7 @@ final class WindowServerPolicyTests: XCTestCase {
 
     private func settings(_ conf: String?, matched: Bool = true) -> DriverSettings {
         DriverSettings(conf: conf, bootArgs: nil,
-                       keys: Set(VTDPolicy.allCases.map(\.rawValue) + ["dual-pool-ring", "applevtd"]),
+                       keys: Set(VTDPolicy.allCases.map(\.rawValue) + ["dual-pool-ring", "applevtd", DriverSettings.reservedTail]),
                        gpu: matched ? gpu : GpuHardwareInfo(), metalInstalled: true,
                        nvkFenceSupported: true, nvkAppleVTD: true)
     }
@@ -29,8 +29,8 @@ final class WindowServerPolicyTests: XCTestCase {
     func testAllPolicyModesUseTheReviewedUserBlockOnly() throws {
         let initial = "# vendor\n\(start)\nNVMTL_CUSTOM=untouched\n\(end)\n"
         let policies = DriverCatalog.windowServer
-        XCTAssertEqual(policies.count, 8)
-        XCTAssertEqual(Set(policies.map(\.id)), Set(VTDPolicy.allCases.map(\.rawValue) + [fence]))
+        XCTAssertEqual(policies.count, 9)
+        XCTAssertEqual(Set(policies.map(\.id)), Set(VTDPolicy.allCases.map(\.rawValue) + [fence, DriverSettings.reservedTail]))
         for descriptor in policies {
             let id = descriptor.id
             XCTAssertEqual(DriverCatalog.byId[id], descriptor)

@@ -1162,6 +1162,14 @@ final class AppViewModel {
         rebuildPlanCache()
     }
 
+    func stageVTDGroup(automatic: Bool) {
+        guard let driver else { return }
+        for (id, value) in driver.vtdOverrides(automatic: automatic) where canEdit(id) {
+            draftValues.updateValue(value, forKey: id)
+        }
+        rebuildPlanCache()
+    }
+
     func discardChanges() {
         for desc in DriverCatalog.editable {
             draftValues.updateValue(savedValues[desc.id], forKey: desc.id)
