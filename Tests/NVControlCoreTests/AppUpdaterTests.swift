@@ -69,6 +69,39 @@ final class AppUpdaterTests: XCTestCase {
         XCTAssertEqual(process.terminationStatus, 0)
     }
 
+    func testLocalInstallerCopiesCleanBundleAndPreservesQuarantine() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let installed = try makeBundle(in: root, version: "2.0")
+        let source = try makeBundle(in: root.appendingPathComponent("user's copy"), version: "2.1")
+        let finderInfo = "0000000000000000200000000000000000000000000000000000000000000000"
+        try run("/usr/bin/xattr", ["-wx", "com.apple.FinderInfo", finderInfo, source.path])
+        try run("/usr/bin/xattr", ["-w", "com.apple.quarantine", "0081;66666666;NVControlTest;", source.path])
+        let script = SystemAccess.bundleInstallScript(source: source, destination: installed)
+        let result = await SystemAccess.runProcess(executable: "/bin/bash", arguments: ["-c", script])
+        XCTAssertEqual(result.exitCode, 0, result.stderr)
+        try AppUpdater.validateBundle(installed, version: Self.new)
+        try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", installed.path])
+        let attributes = await SystemAccess.runProcess(executable: "/usr/bin/xattr", arguments: [installed.path])
+        XCTAssertTrue(attributes.stdout.contains("com.apple.quarantine"))
+        XCTAssertFalse(attributes.stdout.contains("com.apple.FinderInfo"))
+        let sourceAttrs = await SystemAccess.runProcess(executable: "/usr/bin/xattr", arguments: [source.path])
+        XCTAssertTrue(sourceAttrs.stdout.contains("com.apple.FinderInfo"))
+    }
+
+    func testLocalInstallerRejectsWrongIdentityBeforeReplacingCurrentApp() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let installed = try makeBundle(in: root, version: "2.0")
+        let wrong = try makeBundle(in: root.appendingPathComponent("source"), version: "2.1", identifier: "test.other")
+        let script = SystemAccess.bundleInstallScript(source: wrong, destination: installed)
+        let result = await SystemAccess.runProcess(executable: "/bin/bash", arguments: ["-c", script])
+        XCTAssertNotEqual(result.exitCode, 0)
+        XCTAssertNotEqual(result.exitCode, 77)
+        try AppUpdater.validateBundle(installed, version: Self.old)
+        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: root.path).contains { $0.hasPrefix(".nvcontrol.") })
+    }
+
     func testWrongBundleAndVersionRejected() throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

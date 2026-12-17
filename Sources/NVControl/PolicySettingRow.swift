@@ -1,6 +1,21 @@
 import NVControlCore
 import SwiftUI
 
+extension L10n {
+    func policyRequirement(_ key: String) -> String {
+        if key == "NVMTL_SURFIN_UPLOAD" {
+            return t("NVMTL_SURFIN_UPLOAD=cpu vô hiệu hóa việc nhập IOSurface.",
+                     "NVMTL_SURFIN_UPLOAD=cpu disables IOSurface import.")
+        }
+        let required = switch key {
+        case "NVMTL_P010_MAPPING_PROFILE": "\(key)=dual-pool-ring"
+        case "NVMTL_P010_ASYNC": "\(key)=1"
+        default: key
+        }
+        return t("Kiểm tra \(required)", "Check \(required)")
+    }
+}
+
 struct PolicySettingRow: View {
     let descriptor: SettingDescriptor
     let viewModel: AppViewModel
@@ -95,8 +110,7 @@ struct PolicySettingRow: View {
         if driver.supportedIDs.contains(descriptor.id) {
             let conf = viewModel.currentPlan?.newConfText ?? viewModel.rawConfText
             if let key = descriptor.windowServerBlocker(in: conf) {
-                let dependency = key == "NVMTL_P010_MAPPING_PROFILE" ? "\(key)=dual-pool-ring" : key
-                Text(l.t("Kiểm tra \(dependency)", "Check \(dependency)"))
+                Text(l.policyRequirement(key))
                     .foregroundStyle(NVTheme.warning)
             } else if effective == "applevtd", viewModel.vtd?.service == .absent {
                 Text(l.t("Không phát hiện AppleVTD", "AppleVTD not detected"))

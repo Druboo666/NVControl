@@ -186,7 +186,7 @@ private struct WindowServerPolicyCard: View {
                     Text(l.capability(policy.supported))
                     Text(policy.value ?? (diagnostics.configReadable ? "—" : l.unavailableReading))
                     Text(condition(policy.condition))
-                        .help(policy.blockedBy.map { l.t("Kiểm tra \($0)", "Check \($0)") } ?? condition(policy.condition))
+                        .help(policy.blockedBy.map(l.policyRequirement) ?? condition(policy.condition))
                     Text(activity(policy.activity))
                 }
             }

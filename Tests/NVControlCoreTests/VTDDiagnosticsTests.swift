@@ -198,7 +198,7 @@ final class VTDDiagnosticsTests: XCTestCase {
         let keys = VTDPolicy.allCases.map(\.rawValue)
         let conf = keys.map { "\($0)=applevtd" }.joined(separator: "\n")
             + "\nNVMTL_WS_IDLE_SUBMIT=WindowServer\nNVMTL_WS_READY_SUBMIT=WindowServer\nNVMTL_WS_INLINE_SCHEDULED=WindowServer"
-            + "\nNVMTL_P010_ACTIVE_SWEEP=1\nNVMTL_P010_MAPPING_PROFILE=dual-pool-ring"
+            + "\nNVMTL_P010_ACTIVE_SWEEP=1\nNVMTL_P010_MAPPING_PROFILE=dual-pool-ring\nNVMTL_P010_ASYNC=1"
         let driver = DriverSettings(conf: conf, bootArgs: "", keys: Set(keys + ["applevtd", "dual-pool-ring"]), gpu: GpuHardwareInfo())
         let old = DriverSettings(conf: conf, bootArgs: "", keys: Set(keys), gpu: GpuHardwareInfo())
         func ws(_ text: String, sender: UUID? = nil) -> String {
@@ -411,6 +411,7 @@ final class VTDDiagnosticsTests: XCTestCase {
         NVMTL_SURFIN_LINEAR_VRAM=applevtd
         NVMTL_P010_ACTIVE_SWEEP=1
         NVMTL_P010_MAPPING_PROFILE=dual-pool-ring
+        NVMTL_P010_ASYNC=1
         """
         func row(_ key: VTDPolicy, _ override: String = "") throws -> VTDDiagnostics.Policy {
             let keys = Set(VTDPolicy.allCases.map(\.rawValue) + ["applevtd", "dual-pool-ring"])

@@ -388,7 +388,7 @@ private extension L10n {
     func title(_ group: CounterGroup) -> String {
         switch group {
         case .general: t("Chờ GPU và sao chép hiển thị", "GPU waits and display copies")
-        case .retries: t("Thử lại sao chép theo đầu ra", "Copy retries by head")
+        case .retries: t("Lượt thử lại bổ sung theo đầu ra", "Extra retries by head")
         case .phase: t("Pha VBL theo đầu ra", "VBL phase by head")
         case .prezero: t("Bộ nhớ VRAM đã xóa sẵn", "VRAM pre-zero pool")
         }
@@ -397,7 +397,7 @@ private extension L10n {
     func shortTitle(_ group: CounterGroup) -> String {
         switch group {
         case .general: t("Chờ và sao chép", "Waits and copies")
-        case .retries: t("Thử lại", "Copy retries")
+        case .retries: t("Thử lại bổ sung", "Extra retries")
         case .phase: t("Pha VBL", "VBL phase")
         case .prezero: t("Xóa sẵn VRAM", "VRAM pre-zero")
         }

@@ -1269,21 +1269,43 @@ public enum SystemAccess {
     }
 
     public static func installBundleToApplications(bundlePath: String) async throws {
-        guard bundlePath.hasSuffix(".app") else {
+        let source = URL(fileURLWithPath: bundlePath)
+        let destination = URL(fileURLWithPath: "/Applications/NVControl.app")
+        guard source.pathExtension == "app", source.standardizedFileURL != destination else {
             throw SystemCommandError.executionFailed("Not running from a .app bundle.")
         }
-        let dst = "/Applications/NVControl.app"
-        let fm = FileManager.default
-        if fm.isWritableFile(atPath: "/Applications") {
-            let res = await runProcess(
-                executable: "/bin/bash",
-                arguments: ["-c", "rm -rf \(shellSingleQuote(dst)) && /usr/bin/ditto \(shellSingleQuote(bundlePath)) \(shellSingleQuote(dst))"],
-                timeoutSeconds: 15.0
-            )
-            if res.exitCode == 0 { return }
+        let script = bundleInstallScript(source: source, destination: destination)
+        if FileManager.default.isWritableFile(atPath: "/Applications") {
+            let result = await runProcess(executable: "/bin/bash", arguments: ["-c", script], timeoutSeconds: 30)
+            if result.exitCode == 0 { return }
+            // Only retry permission failures with authorization, never a failed signature.
+            guard result.exitCode == 77 else { throw SystemCommandError.executionFailed(result.stderr) }
         }
-        let cmd = "rm -rf \(shellSingleQuote(dst)) && /usr/bin/ditto \(shellSingleQuote(bundlePath)) \(shellSingleQuote(dst)) && chown -R root:admin \(shellSingleQuote(dst))"
-        try await runPrivilegedShell(cmd)
+        try await runPrivilegedShell(script)
+    }
+
+    static func bundleInstallScript(source: URL, destination: URL) -> String {
+        // Make a clean copy on the destination volume. Keep quarantine, but
+        // exclude FinderInfo and resource forks that break strict validation.
+        let template = destination.deletingLastPathComponent().appendingPathComponent(".nvcontrol.XXXXXXXX").path
+        return """
+        set -e
+        dst=\(shellSingleQuote(destination.path))
+        work=$(/usr/bin/mktemp -d \(shellSingleQuote(template))) || exit 77
+        next="$work/NVControl.app"
+        previous="$work/previous.app"
+        trap 'if [ ! -e "$previous" ] && [ ! -L "$previous" ]; then /bin/rm -rf "$work"; fi' EXIT
+        /usr/bin/ditto --norsrc --noextattr --qtn \(shellSingleQuote(source.path)) "$next"
+        /usr/bin/codesign --verify --deep --strict -R='identifier "io.github.geekaudio.NVControl"' "$next"
+        if [ "$(/usr/bin/id -u)" = 0 ]; then /usr/sbin/chown -R root:admin "$next"; fi
+        if [ -L "$dst" ]; then exit 1; fi
+        if [ -e "$dst" ]; then /bin/mv "$dst" "$previous" || exit 77; fi
+        if ! /bin/mv "$next" "$dst"; then
+            if [ -e "$previous" ]; then /bin/mv "$previous" "$dst"; fi
+            exit 1
+        fi
+        /bin/rm -rf "$previous"
+        """
     }
 
     public static func buildSanitizedDiagnosticsReport(

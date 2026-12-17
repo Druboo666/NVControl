@@ -109,7 +109,7 @@ final class WindowServerPolicyTests: XCTestCase {
     }
 
     func testManualGlobalLinearModesAreRecognizedAndPreserved() throws {
-        let raw = "\(start)\nNVMTL_P010_LINEAR_VRAM=1\nNVMTL_SURFIN_LINEAR_VRAM=1\n\(end)\n"
+        let raw = "\(start)\nNVMTL_P010_ASYNC=1\nNVMTL_P010_LINEAR_VRAM=1\nNVMTL_SURFIN_LINEAR_VRAM=1\n\(end)\n"
         let driver = settings(raw)
         let state = VTDDiagnostics(service: .absent, evidence: VTDEvidence(), driver: driver)
         for key in [VTDPolicy.p010, .surface] {
@@ -122,6 +122,59 @@ final class WindowServerPolicyTests: XCTestCase {
         let edited = try plan(draft, raw)
         XCTAssertEqual(edited.changes.map(\.id), [batch])
         XCTAssertTrue(try XCTUnwrap(edited.newConfText).contains("NVMTL_P010_LINEAR_VRAM=1\nNVMTL_SURFIN_LINEAR_VRAM=1\n"))
+    }
+
+    func testP010PreviewAndDiagnosticsRequireExactAsyncOptIn() throws {
+        let base = "NVMTL_P010_MAPPING_PROFILE=dual-pool-ring\n"
+        let p010 = VTDPolicy.p010.rawValue
+        let values = [p010: "applevtd", sweep: "1", VTDPolicy.surface.rawValue: "applevtd"]
+        for line in ["", "NVMTL_P010_ASYNC=0", "NVMTL_P010_ASYNC=01", "NVMTL_P010_ASYNC= 1",
+                     "NVMTL_P010_ASYNC=1\nNVMTL_P010_ASYNC=off"] {
+            let source = base + line + "\n"
+            let staged = try plan(values, source)
+            let draft = try XCTUnwrap(staged.newConfText)
+            XCTAssertTrue(draft.hasPrefix(source))
+            let state = VTDDiagnostics(service: .detected, evidence: VTDEvidence(observed: [.p010]), driver: settings(draft))
+            for key in [VTDPolicy.p010, .sweep] {
+                let row = try XCTUnwrap(state.policies.first { $0.key == key })
+                XCTAssertEqual(row.condition, .mismatch, line)
+                XCTAssertEqual(row.blockedBy, "NVMTL_P010_ASYNC")
+                XCTAssertEqual(DriverCatalog.byId[key.rawValue]?.windowServerBlocker(in: draft), row.blockedBy)
+                XCTAssertTrue(state.reportLines.contains { $0.contains(key.rawValue) && $0.contains("blockedBy=NVMTL_P010_ASYNC") })
+            }
+            XCTAssertEqual(state.policies.first { $0.key == .surface }?.condition, .match)
+            XCTAssertEqual(state.policies.first { $0.key == .p010 }?.activity, .queued)
+            XCTAssertEqual(staged.changes.count, 3)
+            XCTAssertNil(staged.newBootArgs)
+        }
+    }
+
+    func testCPUUploadBlocksImportWithoutRewritingSettings() throws {
+        let source = """
+        NVMTL_P010_ASYNC=0
+        NVMTL_P010_MAPPING_PROFILE=dual-pool-ring
+        \(start)
+        NVMTL_P010_ASYNC=1
+        NVMTL_SURFIN_UPLOAD=cpu
+        NVMTL_P010_LINEAR_VRAM=1
+        NVMTL_SURFIN_LINEAR_VRAM=applevtd
+        NVMTL_P010_ACTIVE_SWEEP=1
+        \(end)
+        """
+        let state = VTDDiagnostics(service: .detected, evidence: VTDEvidence(), driver: settings(source))
+        let cleared = source + "\nNVMTL_SURFIN_UPLOAD=gpu"
+        for key in [VTDPolicy.p010, .surface, .sweep] {
+            let row = try XCTUnwrap(state.policies.first { $0.key == key })
+            XCTAssertEqual(row.condition, .mismatch)
+            XCTAssertEqual(row.blockedBy, "NVMTL_SURFIN_UPLOAD")
+            let descriptor = try XCTUnwrap(DriverCatalog.byId[key.rawValue])
+            XCTAssertEqual(descriptor.windowServerBlocker(in: source), row.blockedBy)
+            XCTAssertNil(descriptor.windowServerBlocker(in: cleared))
+            XCTAssertNil(descriptor.windowServerBlocker(in: source + "\n\(key.rawValue)=0"))
+        }
+        XCTAssertTrue(try plan(settings(source).overrides.mapValues(Optional.some), source).isEmpty)
+        XCTAssertNil(VTDPolicy.sweep.blocker(in: cleared + "\nNVMTL_NO_BUFREUSE=1"))
+        XCTAssertEqual(VTDPolicy.p010.blocker(in: cleared + "\nNVMTL_NO_BUFREUSE=1"), "NVMTL_NO_BUFREUSE")
     }
 
     func testOnlyMatchingDriverComponentsWithReadableConfigurationPermitEdits() throws {
