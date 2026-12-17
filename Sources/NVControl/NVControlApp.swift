@@ -70,6 +70,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.appearance = NSAppearance(named: .darkAqua)
 
+        if let index = CommandLine.arguments.firstIndex(of: "--dump-flow"),
+           CommandLine.arguments.indices.contains(index + 1) {
+            let args = CommandLine.arguments
+            let lang = args.firstIndex(of: "--lang").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
+            Task { @MainActor in
+                let ok = await captureFlowPanel(at: URL(fileURLWithPath: args[index+1]),
+                                                language: AppLanguage.resolve(lang, fallback: .zh))
+                exit(ok ? 0 : 1)
+            }
+            return
+        }
+
         if let dumpIdx = CommandLine.arguments.firstIndex(of: "--dump-ui"),
            CommandLine.arguments.indices.contains(dumpIdx + 1) {
             let outDir = CommandLine.arguments[dumpIdx + 1]

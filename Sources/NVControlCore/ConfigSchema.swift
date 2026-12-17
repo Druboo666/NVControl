@@ -920,10 +920,12 @@ public enum DriverCatalog {
             }
             return setting(policy.rawValue, title, policy == .sweep ? [EnumOption(value: "1", label: "On")] : [vtd])
         }
-        return metal + [setting(NVKFenceDiagnostics.key, "NVK · Single binary fence wait",
+        return metal + [setting(DriverSettings.reservedTail, "Reserved tail submission", [vtd]),
+                        setting(NVKFenceDiagnostics.key, "NVK · Single binary fence wait",
                                 [vtd, EnumOption(value: "WindowServer", label: "WindowServer")])]
     }()
 
+    public static let vtdGroup = windowServer.filter { $0.key != VTDPolicy.sweep.rawValue }
     public static let editable = all + windowServer
     public static let byId: [String: SettingDescriptor] = Dictionary(uniqueKeysWithValues: editable.map { ($0.id, $0) })
 }

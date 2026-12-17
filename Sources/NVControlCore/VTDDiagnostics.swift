@@ -66,8 +66,10 @@ public enum VTDPolicy: String, CaseIterable, Sendable {
 
     // Only static prerequisites are knowable from the file. Queue ownership,
     // buffer compatibility and callback ordering are checked at submission.
-    func blocker(in conf: String) -> String? {
-        func value(_ key: String) -> String? { ConfigEngine.confAssignment(from: conf, key: key) }
+    func blocker(in conf: String, driver: DriverSettings? = nil) -> String? {
+        func value(_ key: String) -> String? {
+            driver?.windowServerValue(key, in: conf) ?? ConfigEngine.confAssignment(from: conf, key: key)
+        }
         // The linear P010 upload and the mapping pool sweep both run through
         // nvmtl_upload_p010_binding. It accepts only the literal "1".
         if self == .sweep, value("NVMTL_P010_MAPPING_PROFILE") != "dual-pool-ring" {
@@ -110,10 +112,10 @@ public enum VTDPolicy: String, CaseIterable, Sendable {
 extension SettingDescriptor {
     /// Evaluate the complete proposed file, including changes to other policies.
     /// This is a configuration hint only. Runtime records always read the saved file.
-    public func windowServerBlocker(in conf: String) -> String? {
-        guard let value = ConfigEngine.confAssignment(from: conf, key: key) else { return nil }
+    public func windowServerBlocker(in conf: String, driver: DriverSettings? = nil) -> String? {
+        guard let value = driver?.windowServerValue(key, in: conf) ?? ConfigEngine.confAssignment(from: conf, key: key) else { return nil }
         if let policy = VTDPolicy(rawValue: key), policy.requested(value) {
-            return policy.blocker(in: conf)
+            return policy.blocker(in: conf, driver: driver)
         }
         if key == NVKFenceDiagnostics.key, ["WindowServer", "applevtd"].contains(value),
            ConfigEngine.confAssignment(from: conf, key: "NVRM_EVENT_WAIT")?.first == "0" {
@@ -137,6 +139,7 @@ public struct VTDDiagnostics: Equatable, Sendable {
         public let key: VTDPolicy
         public let supported: Bool?
         public let value: String?
+        public let automatic: Bool
         public let condition: Condition
         public let blockedBy: String?
         public let activity: Activity
@@ -148,6 +151,9 @@ public struct VTDDiagnostics: Equatable, Sendable {
     public let readyBatch: VTDEvidence.ReadyBatch?
     public let fifthDirectCount: UInt64?
     public let policies: [Policy]
+    public let reservedTail: String?
+    public let reservedTailAutomatic: Bool
+    public let launch: VTDLaunch?
     public let configReadable: Bool
     public let sampledAt: Date?
 
@@ -159,8 +165,12 @@ public struct VTDDiagnostics: Equatable, Sendable {
         fifthDirectCount = driver?.vtdPolicyKeys.contains(.p010) == true ? evidence.fifthDirectCount : nil
         sampledAt = evidence.sampledAt
         configReadable = driver?.conf != nil
+        reservedTail = driver?.conf.flatMap { ConfigEngine.confAssignment(from: $0, key: DriverSettings.reservedTail) }
+        reservedTailAutomatic = configReadable && reservedTail == nil && driver?.automaticVTDKeys.contains(DriverSettings.reservedTail) == true
+        launch = driver?.automaticVTDKeys.isEmpty == false ? evidence.launch : nil
         policies = VTDPolicy.allCases.map { key in
-            let value = driver?.conf.flatMap { ConfigEngine.confAssignment(from: $0, key: key.rawValue) }
+            let fileValue = driver?.conf.flatMap { ConfigEngine.confAssignment(from: $0, key: key.rawValue) }
+            let value = driver?.conf.flatMap { driver?.windowServerValue(key.rawValue, in: $0) }
             let supported = driver.flatMap { snapshot -> Bool? in
                 guard snapshot.metalInstalled || !snapshot.vtdPolicyKeys.isEmpty else { return nil }
                 return snapshot.vtdPolicyKeys.contains(key)
@@ -174,7 +184,7 @@ public struct VTDDiagnostics: Equatable, Sendable {
                 condition = .unknown
             } else if !key.requested(value) {
                 condition = .notRequested
-            } else if let conf = driver?.conf, let blocker = key.blocker(in: conf) {
+            } else if let conf = driver?.conf, let blocker = key.blocker(in: conf, driver: driver) {
                 blockedBy = blocker
                 condition = .mismatch
             } else if value == "applevtd" && service == .unreadable {
@@ -208,7 +218,8 @@ public struct VTDDiagnostics: Equatable, Sendable {
             } else {
                 activity = .unknown
             }
-            return Policy(key: key, supported: supported, value: value, condition: condition, blockedBy: blockedBy, activity: activity)
+            return Policy(key: key, supported: supported, value: fileValue, automatic: fileValue == nil && value == "applevtd",
+                          condition: condition, blockedBy: blockedBy, activity: activity)
         }
     }
 
@@ -219,7 +230,7 @@ public struct VTDDiagnostics: Equatable, Sendable {
             lines.append("WindowServer log sample taken at " + sampledAt.ISO8601Format())
         }
         for policy in policies {
-            let value = policy.value ?? (configReadable ? "unset" : "unreadable")
+            let value = policy.value ?? (policy.automatic ? "auto(applevtd)" : configReadable ? "unset" : "unreadable")
             let blocker = policy.blockedBy.map { " | blockedBy=\($0)" } ?? ""
             let label = policy.key.isGlobalOverride(policy.value) ? "global" : (policy.key == .sweep ? "profile" : "AppleVTD")
             var line = "  \(policy.key.rawValue)=\(value) | \(label) condition=\(policy.condition.rawValue)\(blocker) | evidence=\(policy.activity.rawValue)"
@@ -231,6 +242,12 @@ public struct VTDDiagnostics: Equatable, Sendable {
             }
             line += " | capability=\(policy.supported.map(String.init) ?? "unavailable")"
             lines.append(line)
+        }
+        if reservedTailAutomatic || reservedTail != nil {
+            lines.append("  \(DriverSettings.reservedTail)=\(reservedTail ?? "auto(applevtd)") | read-only")
+        }
+        if let launch {
+            lines.append("Metal auto at launch: service=\(launch.service) readable=\(launch.readable) configured=\(launch.configured) supplied=\(launch.supplied)")
         }
         lines.append(contentsOf: fence.reportLines(configReadable: configReadable))
         return lines
@@ -245,6 +262,7 @@ public struct VTDEvidence: Equatable, Sendable {
 
     var readyBatch: ReadyBatch?
     var fifthDirectCount: UInt64?
+    var launch: VTDLaunch?
     var hasWindowServerPID = false
     public var dma: DMARemap = .unknown
     public var fence: NVKFenceDiagnostics.Activity = .unverified
@@ -357,7 +375,11 @@ public actor VTDEvidenceReader {
     static func startupPredicate(server: WindowServerSession?) -> String {
         let kernel = #"processID == 0 AND eventMessage BEGINSWITH "NVRM-xnu: DMA remap ""#
         guard let server else { return kernel }
-        return "(\(kernel)) OR (processID == \(server.pid) AND \(NVKFenceDiagnostics.logPredicate))"
+        return "(\(kernel)) OR (\(launchPredicate(server)))"
+    }
+
+    private static func launchPredicate(_ server: WindowServerSession) -> String {
+        "processID == \(server.pid) AND (\(NVKFenceDiagnostics.logPredicate) OR eventMessage BEGINSWITH \"NVMTL_VTD_AUTO_V1 \")"
     }
 
     // NVRM emits the mapping decision during initialization. Avoid scanning hours
@@ -371,7 +393,7 @@ public actor VTDEvidenceReader {
         // A restarted WindowServer may have missed the boot window entirely.
         if let server, server.started.timeIntervalSince(start) > 180,
            Date.now.timeIntervalSince(server.started) > 120 {
-            let marker = "processID == \(server.pid) AND \(NVKFenceDiagnostics.logPredicate)"
+            let marker = launchPredicate(server)
             let launch = await startupLog(from: server.started, predicate: marker)
             return await (driver, launch)
         }
@@ -404,7 +426,7 @@ public actor VTDEvidenceReader {
              eventMessage BEGINSWITH "NVMTL ready batch accepted="))
             """
         if let server {
-            compositor = "processID == \(server.pid) AND (\(compositor) OR \(NVKFenceDiagnostics.logPredicate))"
+            compositor = "(processID == \(server.pid) AND \(compositor)) OR (\(launchPredicate(server)))"
         }
         async let startup = startupLogs(server: server)
         let events = await SystemAccess.runProcess(executable: "/usr/bin/log",
@@ -414,7 +436,7 @@ public actor VTDEvidenceReader {
                     serverLaunch: records.serverLaunch)
     }
 
-    private static func bootSession() -> UUID? {
+    static func bootSession() -> UUID? {
         var bytes = [UInt8](repeating: 0, count: 64)
         var count = bytes.count
         guard sysctlbyname("kern.bootsessionuuid", &bytes, &count, nil, 0) == 0 else { return nil }
@@ -464,8 +486,7 @@ public actor VTDEvidenceReader {
         let alreadyReused = cached?.key == key && cached?.evidence.fenceReuse == .reused
         let task = Task(priority: .utility) { [query] in
             let sampledAt = Date.now
-            let needFenceLogs = server?.nvkImage != nil && !(alreadyCalled && alreadyReused)
-            let logs = await query(needFenceLogs ? server : nil)
+            let logs = await query(server)
             var evidence = VTDEvidence.parse(logs.driver ?? "", boot: boot, nvrm: nvrm, metal: nil)
             if logs.driver == nil { evidence.dma = .unreadable }
             if let server {
@@ -474,6 +495,9 @@ public actor VTDEvidenceReader {
                 evidence.fenceReuse = alreadyReused ? .reused : records.reuse
             }
             if let metal {
+                if let server {
+                    evidence.launch = VTDLaunch.read([logs.driver, logs.serverLaunch, logs.recent], boot: boot, image: metal, server: server)
+                }
                 evidence.recentReadable = logs.recent != nil
                 if let recent = logs.recent {
                     let activity = VTDEvidence.parse(recent, boot: boot, nvrm: nvrm, metal: metal,

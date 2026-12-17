@@ -38,6 +38,17 @@ public struct DriverSettings: Sendable {
     public let vtdPolicyKeys: Set<VTDPolicy>
     public let nvkFenceSupported: Bool?
     public let nvkReuseSupported: Bool?
+    public static let reservedTail = "NVMTL_WS_RESERVED_TAIL"
+    static let vtdAutoMarker = "NVMTL_VTD_AUTO_V1"
+    public let reservedTailSupported: Bool
+    public let automaticVTDKeys: Set<String>
+
+    /// Only a missing assignment can inherit a driver-supplied selector.
+    /// Preserve an explicit empty value, 0, 1, or process name as written.
+    public func windowServerValue(_ key: String, in text: String) -> String? {
+        if let value = ConfigEngine.confAssignment(from: text, key: key) { return value }
+        return automaticVTDKeys.contains(key) ? "applevtd" : nil
+    }
 
     init(conf: String?, bootArgs: String?, keys: Set<String>, gpu: GpuHardwareInfo,
          version: String? = nil, metalInstalled: Bool = false, fileDates: [Date?] = [], root: String = "",
@@ -53,12 +64,22 @@ public struct DriverSettings: Sendable {
         vtdPolicyKeys = Set(VTDPolicy.allCases.filter {
             keys.contains($0.rawValue) && keys.contains($0 == .sweep ? "dual-pool-ring" : "applevtd")
         })
+        reservedTailSupported = keys.contains(Self.reservedTail) && keys.contains("applevtd")
+        var automatic = Set<String>()
+        if metalInstalled && keys.contains(Self.vtdAutoMarker) {
+            automatic = Set(vtdPolicyKeys.filter { $0 != .sweep }.map(\.rawValue))
+            if reservedTailSupported { automatic.insert(Self.reservedTail) }
+            if keys.contains(NVKFenceDiagnostics.key), nvkFenceSupported == true && nvkAppleVTD {
+                automatic.insert(NVKFenceDiagnostics.key)
+            }
+        }
+        automaticVTDKeys = automatic
         let text = conf ?? ""
         overrides = ConfigEngine.readAllValues(confText: text, bootArgs: bootArgs ?? "")
         var fileValues = overrides
         var defaults: [String: String] = [:]
         var supported: Set<String> = []
-        let policyIDs = Self.editablePolicyIDs(conf: conf, gpu: gpu, metal: vtdPolicyKeys,
+        let policyIDs = Self.editablePolicyIDs(conf: conf, gpu: gpu, metal: vtdPolicyKeys, tail: reservedTailSupported,
                                                fence: nvkFenceSupported == true && nvkAppleVTD)
         for d in DriverCatalog.editable {
             if d.storage == .confUserBlock {
@@ -70,7 +91,7 @@ public struct DriverSettings: Sendable {
                     defaults[d.id] = ConfigEngine.confGetAny(from: reset, key: d.key)
                 }
             }
-            if VTDPolicy(rawValue: d.key) != nil || d.key == NVKFenceDiagnostics.key {
+            if VTDPolicy(rawValue: d.key) != nil || d.key == NVKFenceDiagnostics.key || d.key == Self.reservedTail {
                 if policyIDs.contains(d.id) { supported.insert(d.id) }
                 continue
             }
@@ -94,9 +115,10 @@ public struct DriverSettings: Sendable {
     }
 
     private static func editablePolicyIDs(conf: String?, gpu: GpuHardwareInfo,
-                                          metal: Set<VTDPolicy>, fence: Bool) -> Set<String> {
+                                          metal: Set<VTDPolicy>, tail: Bool, fence: Bool) -> Set<String> {
         guard let conf, gpu.nvrmRegistryID != nil else { return [] }
         var ids = Set(metal.map(\.rawValue))
+        if tail { ids.insert(Self.reservedTail) }
         if fence { ids.insert(NVKFenceDiagnostics.key) }
         // Keep overrides in the installer's own block. Don't offer a write
         // that a later assignment or NVK's first-match fallback would mask.
@@ -117,7 +139,8 @@ public struct DriverSettings: Sendable {
     /// distinguish custom builds. Unknown options remain read-only.
     static func recognizedKeys(in data: Data, candidates: Set<String>) -> Set<String> {
         candidates.filter { key in
-            ["\0", "="].contains { end in
+            let endings = key == vtdAutoMarker ? ["\0", " service="] : ["\0", "="]
+            return endings.contains { end in
                 let token = Data((key + end).utf8)
                 var start = data.startIndex
                 while let found = data.range(of: token, in: start..<data.endIndex) {
@@ -148,7 +171,8 @@ public struct DriverSettings: Sendable {
         if installed {
             // Only the Metal plugin can attest to these conditional policies.
             let policyKeys = Set(VTDPolicy.allCases.map(\.rawValue))
-            probe(metal, configKeys.union(policyKeys).union(["nvmultigpu", "applevtd", "dual-pool-ring"]))
+            probe(metal, configKeys.union(policyKeys).union(["nvmultigpu", "applevtd", "dual-pool-ring",
+                                                             vtdAutoMarker, reservedTail, NVKFenceDiagnostics.key]))
         }
         var fenceSupported: Bool?
         var reuseSupported: Bool?

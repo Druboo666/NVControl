@@ -23,6 +23,7 @@ public struct NVKFenceDiagnostics: Equatable, Sendable {
     public let reuse: Activity
     public let waitSupported: Bool?
     public let reuseSupported: Bool?
+    public let automatic: Bool
 
     init(driver: DriverSettings?, service: AppleVTDService, activity: Activity, reuse: Activity = .unverified) {
         self.activity = activity
@@ -30,6 +31,7 @@ public struct NVKFenceDiagnostics: Equatable, Sendable {
         waitSupported = driver?.nvkFenceSupported
         reuseSupported = driver?.nvkReuseSupported
         value = driver?.conf.flatMap { ConfigEngine.confAssignment(from: $0, key: Self.key) }
+        automatic = driver?.conf != nil && value == nil && driver?.automaticVTDKeys.contains(Self.key) == true
         guard let conf = driver?.conf, let supported = driver?.nvkFenceSupported else {
             condition = .unknown
             return
@@ -38,7 +40,7 @@ public struct NVKFenceDiagnostics: Equatable, Sendable {
             condition = .optionNotDetected
             return
         }
-        guard let value, !value.isEmpty else {
+        guard let value = driver?.windowServerValue(Self.key, in: conf), !value.isEmpty else {
             condition = .defaultOff
             return
         }
@@ -58,7 +60,7 @@ public struct NVKFenceDiagnostics: Equatable, Sendable {
     }
 
     func reportLines(configReadable: Bool) -> [String] {
-        let setting = value ?? (configReadable ? "unset" : "unreadable")
+        let setting = value ?? (automatic ? "auto(applevtd)" : configReadable ? "unset" : "unreadable")
         let blocker = condition == .eventWaitDisabled ? " | blockedBy=NVRM_EVENT_WAIT" : ""
         return [
             "NVK single binary graphics fence (current WindowServer):",

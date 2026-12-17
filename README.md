@@ -32,13 +32,16 @@ Monitor temperature, power and GPU load while you work. Set a frame limit for on
 - 简体中文覆盖概览、显示、3D 与性能、应用配置、系统、安装提示、更新流程和全部驱动参数说明。
 - 更新检查和自动更新使用 `GeekAudio/NVControl` 的 GitHub Releases，ZIP 下载后先校验 SHA-256、应用身份和版本，再以原子方式替换当前应用。
 - **系统**页分别显示 AppleVTD 服务和 NVRM 的 DMA 重映射方式。例如“已启用 · 系统映射器”表示驱动使用系统映射器。悬停可查看原始标志，设备标志为 0 表示没有单独的设备映射器标志，仍可使用系统映射器。
-- 在 **系统 → WindowServer 策略 → 策略设置** 中修改驱动支持的 7 项 Metal 策略和 NVK 栅栏等待。选择“默认”移除该项用户覆盖值，选择“关闭”写入 `0`，选择“AppleVTD”按驱动条件启用。“检查并应用”会列出待保存的改动。保存后需注销并重新登录。切换性能预设和导入配置方案都会保留本机策略。
-- 切换到 **运行记录** 可查看已保存的配置、AppleVTD 条件和采样前两分钟的日志证据。驱动仅记录部分事件，无匹配记录时不能据此判断功能是否关闭。点击“刷新”重新采样。
+- **概览 / 系统 → 帧路径**（⇧⌘F）默认显示实时数据。曲线随当前活动持续流动，约每秒更新一次读数。点击阶段可查看计时定义，拖动底部时间条暂停查看最近 60 个样本。提交计时会读取 WindowServer 的诊断日志，可能增加 CPU 占用。关闭这个选项仍可查看拷贝和翻转计数。隐藏或关闭面板会停止这项额外采集。
+- 每屏按系统显示身份与驱动显示头匹配。单屏独立显示，多屏可以查看全部或选择两路对照。无法确认映射时保留屏幕并标明未匹配。显示器连接或模式变化后重新采样。粒子反映活动，延迟取自采样区间内的实测事件，各项存在重叠。
+- **逐帧回放** 支持循环慢放、暂停、拖动、步进及点击查看交接区间。内置数据来自 12 月 1 日的双屏历史样本。导入只接受已经关联的 Intel NMFRAME JSON 记录。确认时间以 CPU 观察到翻转完成为准。应用不会开启内核逐帧追踪。
+- 在 **系统 → WindowServer 策略** 中，通过“AppleVTD 自动优化”统一管理受支持的 7 项 Metal 条件选择器和 NVK 栅栏等待。选择“自动”时，优先继承驱动默认值，旧插件使用显式 `applevtd`。选择“关闭”时为受支持项暂存 `0`。点击“检查并应用”确认，保存后注销并重新登录。P010 主动清理及其他独立配置保持原样。手动配置不会因启动、刷新、切换性能预设或导入方案被自动覆盖。
+- 展开 **配置条件与运行记录** 可查看已保存的配置、AppleVTD 条件和采样前两分钟的日志证据。驱动仅记录部分事件，无匹配记录时不能据此判断功能是否关闭。点击“刷新”重新采样。
 - 相邻提交策略 `NVMTL_WS_FOLLOWUP_SUBMIT=applevtd` 的匹配要求检测到 AppleVTD，`NVMTL_WS_IDLE_SUBMIT` 和 `NVMTL_WS_READY_SUBMIT` 都设为 `WindowServer`，且同步配置允许提前提交。配置阻止匹配时，悬停可查看对应键名。启用诊断记录后，驱动在首次接受及累计每 1024 次时记录事件。只有当前插件的 WindowServer 日志匹配时才显示“已接受相邻提交”。
 - 就绪批次 `NVMTL_WS_READY_BATCH=applevtd` 和相邻提交各自独立，共用 AppleVTD 与 WindowServer 的空闲、就绪提交条件。启用诊断采集后，驱动在首次接受及累计每 512 次时记录一次。界面显示采样时的进程累计次数和该条记录的批次深度（2 至 6）。
-- **NVK · 单个二值栅栏等待** 支持设置 `NVRM_EVENT_FENCE_SLEEP`，可在“运行记录”中查看文件值、WindowServer 运行条件和本进程记录。此项默认关闭，`applevtd` 要求检测到 AppleVTD 且进程为 WindowServer，也支持精确进程名。`NVRM_EVENT_WAIT=0` 会阻止调用。NVK 在图形队列上首次成功调用限时等待时记录一次。调用可能立即返回，性能影响需单独测量。
+- **NVK · 单个二值栅栏等待** 由自动优化组管理 `NVRM_EVENT_FENCE_SLEEP`，可在“配置条件与运行记录”中查看文件值、WindowServer 运行条件和本进程记录。旧版无显式设置时默认关闭，`applevtd` 要求检测到 AppleVTD 且进程为 WindowServer，也支持精确进程名。`NVRM_EVENT_WAIT=0` 会阻止调用。NVK 在图形队列上首次成功调用限时等待时记录一次。调用可能立即返回，性能影响需单独测量。
 - **GPU 与显示计数** 用四张卡片显示长等待与拷贝过期、两屏追加重试成功与受理、VBL 迟到与延后，以及显存预清零池命中与未命中。大号数字是最近采样区间的增量，下方是累计值。点击卡片打开对应明细，弹窗内可以切换组别。过期和跳过可能重叠，视频丢帧数请以播放器为准。
-- 手动将 `NVMTL_P010_LINEAR_VRAM` 或 `NVMTL_SURFIN_LINEAR_VRAM` 设为 `1` 会跳过进程与 AppleVTD 筛选。NVControl 保留并提示现有值。若驱动记录了 P010 第五路直传，“运行记录”会显示该次采样时的进程累计次数。
+- 手动将 `NVMTL_P010_LINEAR_VRAM` 或 `NVMTL_SURFIN_LINEAR_VRAM` 设为 `1` 会跳过进程与 AppleVTD 筛选。NVControl 保留并提示现有值。若驱动记录了 P010 第五路直传，“配置条件与运行记录”会显示该次采样时的进程累计次数。
 - **系统**页单独列出 NVK 限时等待调用和相邻栅栏的事件计数复用。两条记录都按启动会话、WindowServer 进程和 NVK 映像核验。日志缺失时，实际执行情况仍待确认。
 - WindowServer 策略按驱动支持、文件值、配置条件和运行记录分列。配对回调要求就绪批次和内联调度等条件。早唤醒请求和工作线程参与提交分开识别。
 - P010 线性显存和主动清理都要求 `NVMTL_P010_ASYNC=1`，主动清理还要求 `NVMTL_P010_MAPPING_PROFILE=dual-pool-ring`。选择 `NVMTL_SURFIN_UPLOAD=cpu` 会阻断这两项以及 IOSurface 线性显存。NVControl 在设置预览和运行记录中提示缺少的条件，保留原配置。
@@ -171,15 +174,21 @@ Before saving staged changes, NVControl checks whether the driver or configurati
 
 **AppleVTD** shows the system service and the NVRM driver's DMA mapping decision separately. A system mapper can be active when the device flag is zero. Hover over the mapping result to inspect the raw flags. The decision comes from the loaded driver during this boot and is reported at driver scope.
 
-Select **System → WindowServer policies → Policy settings** to edit the seven Metal policies and the NVK fence wait when supported. **Default** removes the user override, **Off** writes `0`, and **AppleVTD** uses the driver's conditional mode. Review changes with **Review & Apply**, then log out and back in after saving. Performance presets and portable profiles leave these local policies alone.
+Open **Frame flow** in Overview or System with ⇧⌘F for live per-interval activity and up to 60 recent samples. Select any stage to see its timing definition. CPU commit, matched queue acceptance, completion observation and GPU display copy timings can overlap. The moving streams represent observed activity. Display copy and flip rates count events, not player frames. Only uniquely identified outputs get per-head counters. A display configuration change resets the baseline.
 
-Choose **Runtime records** to compare the saved configuration, the AppleVTD condition and a two-minute log sample. Only selected events are logged. Click **Refresh** to collect a new sample. An empty sample leaves runtime activity unconfirmed.
+With **Submission timing** enabled, a scoped WindowServer log stream provides additional command timings and can affect CPU usage. Raw log messages stay out of the sample history. Pausing, hiding the panel or switching to replay stops the stream. Disable submission timing to use counters alone.
+
+**Frame replay** loops a linked historical sample at 1/80 speed. Select a stage to pause at its midpoint. The three Dec 1 examples follow the same source to two selected flips, with incomplete attribution of other desktop inputs. Import a pre-linked Intel `verified-both-head-examples.json` witness dictionary (one boot, GPU, capture session and display layout, 1 ns ticks, up to 8 MiB). Each entry must have a source, per-head example path, buffered copy, writer check, swap and CPU-observed latch. Keep other GPU and display configurations in separate files. There is no panel scanout measurement. The app leaves the kernel trace gate alone.
+
+Under **System → WindowServer policies**, use **Automatic AppleVTD optimization** to stage the supported Metal selectors and NVK fence setting together. **Auto** preserves equivalent selectors, inherits automatic defaults on capable plugins and uses explicit `applevtd` when needed. **Off** stages zero for supported selectors. Confirm with **Review & Apply**, then log out and back in. The shared P010 sweep policy stays independent.
+
+Expand **Conditions and runtime records** to compare the saved configuration, the AppleVTD condition and a two-minute log sample. Only selected events are logged. Click **Refresh** to collect a new sample. An empty sample leaves runtime activity unconfirmed.
 
 The `NVMTL_WS_FOLLOWUP_SUBMIT=applevtd` policy requires AppleVTD, both `NVMTL_WS_IDLE_SUBMIT` and `NVMTL_WS_READY_SUBMIT` set to `WindowServer`, and synchronization settings that permit advance submission. Hover over **Unmatched** to inspect a blocking setting. With tracing enabled, the driver logs the first acceptance and each multiple of 1,024. **Adjacent submit accepted** requires a matching WindowServer event from the current plugin build.
 
 The independent `NVMTL_WS_READY_BATCH=applevtd` policy shares the AppleVTD, idle and ready submission requirements. With tracing enabled, the driver records the first acceptance and each multiple of 512. The latest matching record shows the process total at that point and the depth of that batch (2–6).
 
-**NVK · Single binary fence wait** controls `NVRM_EVENT_FENCE_SLEEP`. The runtime view shows the saved value, WindowServer eligibility and evidence for the current process. The default is off. The value `applevtd` selects WindowServer with AppleVTD present. An exact executable name selects that process directly. `NVRM_EVENT_WAIT=0` blocks the path. NVK logs its first successful timed event call per process on a graphics queue. The call may return immediately. NVControl checks startup and recent logs against the boot, process lifetime and NVK image UUID, then retains a verified call for that process. A missing record leaves execution unconfirmed.
+The automatic group manages **NVK · Single binary fence wait** via `NVRM_EVENT_FENCE_SLEEP`. The runtime view shows the saved value, WindowServer eligibility and evidence for the current process. Older drivers default to off. The value `applevtd` selects WindowServer with AppleVTD present. An exact executable name selects that process directly. `NVRM_EVENT_WAIT=0` blocks the path. NVK logs its first successful timed event call per process on a graphics queue. The call may return immediately. NVControl checks startup and recent logs against the boot, process lifetime and NVK image UUID, then retains a verified call for that process. A missing record leaves execution unconfirmed.
 
 **GPU and display counters** summarizes waits and copies, per-head retries, VBL phase and the VRAM pre-zero pool in four tiles. Select a tile for the full group and switch groups inside the detail window. Totals and changes over the most recent sampling interval appear side by side. Wait thresholds overlap. An expired copy may also count as skipped. Use the player's own counters to assess video drops.
 
