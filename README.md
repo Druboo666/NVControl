@@ -31,6 +31,7 @@ Monitor temperature, power and GPU load while you work. Set a frame limit for on
 - 支持 **简体中文、English、Tiếng Việt、বাংলা、Русский** 五种界面语言，侧边栏切换后立即生效。
 - **菜单栏**左键、右键或按住 Control 点击都打开同一个实时监控小窗。再次点击、按 Esc 或点击外部收起。可复制读数、启动 DLSS 或光追测试，选择快速配置会在主窗口打开更改预览。确认前不会写入配置。
 - 小窗按当前 GPU 的 PCI 设备匹配显存占用和链路信息。显存占用取自 IOAccelerator，和 BAR1 已映射显存、显存控制器忙率分别显示。扩展传感器可提供分路风扇、平均功耗和显存温度，缺失读数显示为横线，显存温度没有有效数据时标注“未上报”。系统温度单位用于小窗。
+- 显存温度优先使用有效的 RUSD 读数。若固件未提供读数，小窗会读取所选显卡的 NVAccel 显存温度。该功能需要驱动提供对应数据。已在 RTX 3080（10DE:2206）上验证。
 - 简体中文覆盖概览、显示、3D 与性能、应用配置、系统、安装提示、更新流程和全部驱动参数说明。
 - **概览**在 ReBAR 旁显示所选 GPU 的 BAR1 物理基址和 Above 4G。后者表示驱动是否观测到位于 4 GiB 及以上地址的 PCI 窗口。旧驱动未提供的字段显示“未知”，BIOS 设置需另行确认。
 - 更新检查和自动更新使用 `GeekAudio/NVControl` 的 GitHub Releases，ZIP 下载后先校验 SHA-256、应用身份和版本，再以原子方式替换当前应用。
@@ -92,6 +93,7 @@ The three gauges show **GPU temperature, power draw and core load**. Switch the 
 - **GPU details** include the architecture, driver version, BAR1 size, power state, graphics and memory clocks, fan speed, throttling and NVENC/NVDEC activity when available.
 - **Memory** shows physical VRAM separately from Metal’s recommended working set. In the preview above, the card has 6,144 MB of VRAM and Metal recommends 4,360 MB per app. The memory panel also tracks mapped VRAM, wired system RAM, swap, display flip latency and GPU timeouts.
 - **Sensors** use the bundled `nvmtl-smi` helper for detailed readings. NVControl also reads the counters available through IOKit when the helper cannot supply a value.
+- **VRAM temperature** uses a valid RUSD reading first, then the selected GPU's NVAccel memory temperature when supported by the driver. The panel shows “Not reported” when no valid reading is available. This fallback was tested on a GeForce RTX 3080 (10DE:2206).
 
 Close the window to leave the menu bar monitor running. Left-click, right-click or Control-click the status item to see the same live panel, copy readings, preview a preset or run a benchmark. Click outside the panel, press Escape or click the item again to close it and end the panel's sampling process. Choose **Quit** in the panel to stop the monitor.
 
