@@ -1,0 +1,149 @@
+import XCTest
+@testable import NVControlCore
+
+final class WindowServerPolicyTests: XCTestCase {
+    private let start = DriverCatalog.blockStart
+    private let end = DriverCatalog.blockEnd
+    private let fence = NVKFenceDiagnostics.key
+    private let batch = VTDPolicy.readyBatch.rawValue
+    private let peer = VTDPolicy.peer.rawValue
+    private let sweep = VTDPolicy.sweep.rawValue
+
+    private var gpu: GpuHardwareInfo {
+        var device = GpuHardwareInfo()
+        device.nvrmRegistryID = 42
+        return device
+    }
+
+    private func settings(_ conf: String?, matched: Bool = true) -> DriverSettings {
+        DriverSettings(conf: conf, bootArgs: nil,
+                       keys: Set(VTDPolicy.allCases.map(\.rawValue) + ["dual-pool-ring", "applevtd"]),
+                       gpu: matched ? gpu : GpuHardwareInfo(), metalInstalled: true,
+                       nvkFenceSupported: true, nvkAppleVTD: true)
+    }
+
+    private func plan(_ values: [String: String?], _ text: String) throws -> ApplyPlan {
+        try ConfigEngine.buildPlan(desiredValues: values, currentConfText: text, currentBootArgs: "-v")
+    }
+
+    func testAllPolicyModesUseTheReviewedUserBlockOnly() throws {
+        let initial = "# vendor\n\(start)\nNVMTL_CUSTOM=untouched\n\(end)\n"
+        let policies = DriverCatalog.windowServer
+        XCTAssertEqual(policies.count, 8)
+        XCTAssertEqual(Set(policies.map(\.id)), Set(VTDPolicy.allCases.map(\.rawValue) + [fence]))
+        for descriptor in policies {
+            let id = descriptor.id
+            XCTAssertEqual(DriverCatalog.byId[id], descriptor)
+            XCTAssertEqual(descriptor.storage, .confUserBlock)
+            XCTAssertEqual(descriptor.effect, .relogin)
+            let modes = id == sweep ? ["0", "1"] : id == fence ? ["0", "applevtd", "WindowServer"] : ["0", "applevtd"]
+            for mode in modes {
+                let staged = try plan([id: mode], initial)
+                XCTAssertTrue(settings(initial).permits(staged), id)
+                XCTAssertEqual(staged.changes.map(\.newValue), [mode])
+                XCTAssertTrue(staged.needsRelogin)
+                XCTAssertFalse(staged.needsReboot)
+                XCTAssertNil(staged.newBootArgs)
+                let written = try XCTUnwrap(staged.newConfText)
+                XCTAssertTrue(written.contains("\(id)=\(mode)\n\(end)"))
+                XCTAssertTrue(settings(written).verifies(staged))
+                XCTAssertTrue(try plan([id: mode], written).isEmpty)
+                let reset = try plan([id: nil], written)
+                XCTAssertEqual(reset.newConfText, initial)
+                XCTAssertTrue(settings(initial).verifies(reset))
+            }
+            XCTAssertThrowsError(try plan([id: "applevtd\nNVMTL_UNKNOWN=1"], initial))
+            XCTAssertThrowsError(try plan([id: id == sweep ? "applevtd" : "1"], initial))
+        }
+    }
+
+    func testOffAndInheritedAreDifferentAndExistingOverridesSurviveUnrelatedEdits() throws {
+        let source = "\(batch)=applevtd\n\(start)\n\(fence)=RendererX\nNVMTL_OTHER=keep\n\(end)\n"
+        let saved = settings(source)
+        XCTAssertNil(saved.overrides[batch])
+        XCTAssertEqual(saved.configured[batch], "applevtd")
+        var draft = saved.overrides.mapValues(Optional.some)
+        draft[batch] = "0"
+        let staged = try plan(draft, source)
+        let next = try XCTUnwrap(staged.newConfText)
+        XCTAssertEqual(staged.changes.map(\.id), [batch])
+        XCTAssertTrue(next.contains("\(fence)=RendererX"))
+        XCTAssertEqual(settings(next).configured[batch], "0")
+        XCTAssertEqual(settings(next).inherited[batch], "applevtd")
+        XCTAssertEqual(try plan([batch:nil], next).newConfText, source)
+        XCTAssertFalse(saved.stillMatches(settings(source + "# external\n"), for: staged))
+        XCTAssertFalse(saved.verifies(staged))
+        XCTAssertTrue(try plan([batch:nil], source).isEmpty)
+        let profile = try ConfigEngine.exportProfileJSON(values: draft, gpuName: "Test")
+        let imported = try ConfigEngine.importProfileJSON(profile)
+        XCTAssertFalse(imported.keys.contains(batch))
+        XCTAssertFalse(imported.keys.contains(fence))
+    }
+
+    func testPreviewDependenciesAreIndependentOfRecordedActivity() throws {
+        let conf = """
+        \(start)
+        NVMTL_WS_IDLE_SUBMIT=WindowServer
+        NVMTL_WS_READY_SUBMIT=WindowServer
+        NVMTL_WS_INLINE_SCHEDULED=WindowServer
+        \(batch)=applevtd
+        \(peer)=applevtd
+        \(fence)=applevtd
+        \(sweep)=1
+        NVMTL_P010_MAPPING_PROFILE=pool-ring
+        \(end)
+        """
+        let before = settings(conf)
+        let peerSetting = try XCTUnwrap(DriverCatalog.byId[peer])
+        XCTAssertNil(peerSetting.windowServerBlocker(in: conf))
+        let update = try plan([batch:"0", "event-wait":"0"], conf)
+        let draft = try XCTUnwrap(update.newConfText)
+        XCTAssertEqual(peerSetting.windowServerBlocker(in: draft), batch)
+        XCTAssertEqual(DriverCatalog.byId[sweep]?.windowServerBlocker(in: draft), "NVMTL_P010_MAPPING_PROFILE")
+        XCTAssertEqual(DriverCatalog.byId[fence]?.windowServerBlocker(in: draft), "NVRM_EVENT_WAIT")
+        XCTAssertEqual(before.configured[batch], "applevtd")
+        XCTAssertEqual(settings(draft).configured[peer], "applevtd")
+        let off = try plan([fence:"0"], conf)
+        let diagnostics = VTDDiagnostics(service:.detected, evidence:VTDEvidence(), driver:settings(off.newConfText))
+        XCTAssertEqual(diagnostics.fence.condition, .off)
+    }
+
+    func testManualGlobalLinearModesAreRecognizedAndPreserved() throws {
+        let raw = "\(start)\nNVMTL_P010_LINEAR_VRAM=1\nNVMTL_SURFIN_LINEAR_VRAM=1\n\(end)\n"
+        let driver = settings(raw)
+        let state = VTDDiagnostics(service: .absent, evidence: VTDEvidence(), driver: driver)
+        for key in [VTDPolicy.p010, .surface] {
+            XCTAssertTrue(key.isGlobalOverride("1"))
+            XCTAssertEqual(state.policies.first { $0.key == key }?.condition, .match)
+        }
+        XCTAssertFalse(VTDPolicy.sweep.isGlobalOverride("1"))
+        var draft = driver.overrides.mapValues(Optional.some)
+        draft[batch] = "applevtd"
+        let edited = try plan(draft, raw)
+        XCTAssertEqual(edited.changes.map(\.id), [batch])
+        XCTAssertTrue(try XCTUnwrap(edited.newConfText).contains("NVMTL_P010_LINEAR_VRAM=1\nNVMTL_SURFIN_LINEAR_VRAM=1\n"))
+    }
+
+    func testOnlyMatchingDriverComponentsWithReadableConfigurationPermitEdits() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func write(_ path: String, _ text: String) throws {
+            let url = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: url)
+        }
+        func read() -> DriverSettings { DriverSettings.inspect(gpu: gpu, bootArgs: nil, root: root.path) }
+        try write(DriverCatalog.confPath, "")
+        try write(DriverSettings.metal, "\(batch)\0applevtd\0\(fence)\0\(sweep)\0")
+        try write(DriverSettings.nvk, "\(peer)\0\(fence)\0")
+        XCTAssertEqual(read().supportedIDs, [batch])
+        try write(DriverSettings.nvk, "\(peer)\0\(fence)\0applevtd\0")
+        XCTAssertEqual(read().supportedIDs, [batch, fence])
+        let change = try plan([batch:"0"], "")
+        XCTAssertFalse(settings(nil).permits(change))
+        XCTAssertFalse(settings("", matched:false).permits(change))
+        XCTAssertFalse(settings("\(start)\n").permits(change))
+        XCTAssertFalse(settings("\(start)\n\(end)\n\(batch)=applevtd\n").permits(change))
+        XCTAssertFalse(settings("\(fence)=WindowServer\n").supportedIDs.contains(fence))
+    }
+}

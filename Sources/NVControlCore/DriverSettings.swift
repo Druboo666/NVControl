@@ -41,7 +41,7 @@ public struct DriverSettings: Sendable {
 
     init(conf: String?, bootArgs: String?, keys: Set<String>, gpu: GpuHardwareInfo,
          version: String? = nil, metalInstalled: Bool = false, fileDates: [Date?] = [], root: String = "",
-         nvkFenceSupported: Bool? = nil, nvkReuseSupported: Bool? = nil) {
+         nvkFenceSupported: Bool? = nil, nvkReuseSupported: Bool? = nil, nvkAppleVTD: Bool = false) {
         self.root = root
         self.version = version
         self.metalInstalled = metalInstalled
@@ -58,7 +58,9 @@ public struct DriverSettings: Sendable {
         var fileValues = overrides
         var defaults: [String: String] = [:]
         var supported: Set<String> = []
-        for d in DriverCatalog.all {
+        let policyIDs = Self.editablePolicyIDs(conf: conf, gpu: gpu, metal: vtdPolicyKeys,
+                                               fence: nvkFenceSupported == true && nvkAppleVTD)
+        for d in DriverCatalog.editable {
             if d.storage == .confUserBlock {
                 fileValues[d.id] = ConfigEngine.confGetAny(from: text, key: d.key)
                 if overrides[d.id] == nil {
@@ -67,6 +69,10 @@ public struct DriverSettings: Sendable {
                     let reset = ConfigEngine.confSetUserBlock(in: text, key: d.key, value: nil)
                     defaults[d.id] = ConfigEngine.confGetAny(from: reset, key: d.key)
                 }
+            }
+            if VTDPolicy(rawValue: d.key) != nil || d.key == NVKFenceDiagnostics.key {
+                if policyIDs.contains(d.id) { supported.insert(d.id) }
+                continue
             }
             let boot = d.storage == .bootArg || d.storage == .bootArgFlag
             guard (boot ? bootArgs : conf) != nil, keys.contains(d.key) else { continue }
@@ -85,6 +91,26 @@ public struct DriverSettings: Sendable {
         configured = fileValues
         inherited = defaults
         zinkKeys = keys.intersection(SystemAccess.allowedZinkEnvKeys)
+    }
+
+    private static func editablePolicyIDs(conf: String?, gpu: GpuHardwareInfo,
+                                          metal: Set<VTDPolicy>, fence: Bool) -> Set<String> {
+        guard let conf, gpu.nvrmRegistryID != nil else { return [] }
+        var ids = Set(metal.map(\.rawValue))
+        if fence { ids.insert(NVKFenceDiagnostics.key) }
+        // Keep overrides in the installer's own block. Don't offer a write
+        // that a later assignment or NVK's first-match fallback would mask.
+        let lines = conf.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        let markers = lines.filter { $0 == DriverCatalog.blockStart || $0 == DriverCatalog.blockEnd }
+        guard markers.isEmpty || markers == [DriverCatalog.blockStart, DriverCatalog.blockEnd] else { return [] }
+        let start = lines.firstIndex(of: DriverCatalog.blockStart) ?? lines.endIndex
+        let end = lines.firstIndex(of: DriverCatalog.blockEnd) ?? lines.endIndex
+        for (index, line) in lines.enumerated() where index < start || index > end {
+            guard let separator = line.firstIndex(of: "=") else { continue }
+            let key = line[..<separator].trimmingCharacters(in: .whitespaces)
+            if index > end || key == NVKFenceDiagnostics.key { ids.remove(key) }
+        }
+        return ids
     }
 
     /// Only probe known driver option names. A version number alone does not
@@ -120,17 +146,19 @@ public struct DriverSettings: Sendable {
         }
         let installed = FileManager.default.isReadableFile(atPath: root + metal)
         if installed {
-            // These conditional policies are read-only and belong exclusively to NVMTL.
+            // Only the Metal plugin can attest to these conditional policies.
             let policyKeys = Set(VTDPolicy.allCases.map(\.rawValue))
             probe(metal, configKeys.union(policyKeys).union(["nvmultigpu", "applevtd", "dual-pool-ring"]))
         }
         var fenceSupported: Bool?
         var reuseSupported: Bool?
+        var nvkAppleVTD = false
         if let data = try? Data(contentsOf: URL(fileURLWithPath: root + nvk), options: .mappedIfSafe) {
             // The fence policy belongs to NVK. The Metal plugin cannot attest to its presence.
             let candidates = installed ? configKeys.subtracting(keys) : []
-            let found = recognizedKeys(in: data, candidates: candidates.union([NVKFenceDiagnostics.key]))
+            let found = recognizedKeys(in: data, candidates: candidates.union([NVKFenceDiagnostics.key, "applevtd"]))
             fenceSupported = found.contains(NVKFenceDiagnostics.key)
+            nvkAppleVTD = found.contains("applevtd")
             reuseSupported = found.contains(NVKFenceDiagnostics.key) && data.range(of: Data(NVKFenceDiagnostics.reuseMarker.utf8)) != nil
             keys.formUnion(found.intersection(configKeys))
         }
@@ -142,7 +170,7 @@ public struct DriverSettings: Sendable {
         return DriverSettings(conf: conf, bootArgs: bootArgs, keys: keys, gpu: gpu,
                               version: SystemAccess.readDriverVersion(at: root + SystemAccess.versionPath),
                               metalInstalled: installed, fileDates: dates, root: root,
-                              nvkFenceSupported: fenceSupported, nvkReuseSupported: reuseSupported)
+                              nvkFenceSupported: fenceSupported, nvkReuseSupported: reuseSupported, nvkAppleVTD: nvkAppleVTD)
     }
 
     public func permits(_ plan: ApplyPlan) -> Bool {

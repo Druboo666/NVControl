@@ -163,6 +163,7 @@ struct ProPillSelector: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
         .fixedSize(horizontal: true, vertical: false)

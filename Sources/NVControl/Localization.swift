@@ -166,6 +166,19 @@ struct L10n: Sendable {
     }
 
     func settingTitle(_ d: SettingDescriptor) -> String {
+        if isVI {
+            switch d.key {
+            case VTDPolicy.p010.rawValue: return "VRAM tuyến tính cho P010"
+            case VTDPolicy.surface.rawValue: return "VRAM tuyến tính cho IOSurface"
+            case VTDPolicy.submit.rawValue: return "Luồng gửi lệnh sớm"
+            case VTDPolicy.followup.rawValue: return "Gửi lệnh kế tiếp"
+            case VTDPolicy.readyBatch.rawValue: return "Gửi theo lô đã sẵn sàng"
+            case VTDPolicy.peer.rawValue: return "Ghép cặp lệnh gọi lại"
+            case VTDPolicy.sweep.rawValue: return "Dọn dẹp chủ động P010"
+            case NVKFenceDiagnostics.key: return "NVK · Chờ một hàng rào nhị phân"
+            default: break
+            }
+        }
         switch d.id {
         case "app-profiles": return t("Cấu hình sẵn cho từng game", "Built-in game profiles")
         case "game-priority": return t("Ưu tiên game đang chơi", "Prioritize the active game")
@@ -364,6 +377,8 @@ struct L10n: Sendable {
     }
 
     func optionLabel(_ d: SettingDescriptor, _ opt: EnumOption) -> String {
+        if opt.label == "Off" { return t("Tắt", "Off") }
+        if opt.label == "On" { return t("Bật", "On") }
         if lang == .zh {
             if d.id == "bpc" { return "每通道 \(opt.value) 位" }
             if d.id == "dlss-preset" { return opt.label.replacingOccurrences(of: "Preset ", with: "预设 ") }

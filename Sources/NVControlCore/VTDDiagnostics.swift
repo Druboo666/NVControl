@@ -56,9 +56,17 @@ public enum VTDPolicy: String, CaseIterable, Sendable {
     case peer = "NVMTL_WS_PEER_SCHEDULED"
     case sweep = "NVMTL_P010_ACTIVE_SWEEP"
 
+    public func isGlobalOverride(_ value: String?) -> Bool {
+        (self == .p010 || self == .surface) && value == "1"
+    }
+
+    func requested(_ value: String?) -> Bool {
+        isGlobalOverride(value) || value == (self == .sweep ? "1" : "applevtd")
+    }
+
     // Only static prerequisites are knowable from the file. Queue ownership,
     // buffer compatibility and callback ordering are checked at submission.
-    fileprivate func blocker(in conf: String) -> String? {
+    func blocker(in conf: String) -> String? {
         func value(_ key: String) -> String? { ConfigEngine.confAssignment(from: conf, key: key) }
         switch self {
         case .sweep:
@@ -94,6 +102,22 @@ public enum VTDPolicy: String, CaseIterable, Sendable {
     }
 }
 
+extension SettingDescriptor {
+    /// Evaluate the complete proposed file, including changes to other policies.
+    /// This is a configuration hint only. Runtime records always read the saved file.
+    public func windowServerBlocker(in conf: String) -> String? {
+        guard let value = ConfigEngine.confAssignment(from: conf, key: key) else { return nil }
+        if let policy = VTDPolicy(rawValue: key), policy.requested(value) {
+            return policy.blocker(in: conf)
+        }
+        if key == NVKFenceDiagnostics.key, ["WindowServer", "applevtd"].contains(value),
+           ConfigEngine.confAssignment(from: conf, key: "NVRM_EVENT_WAIT")?.first == "0" {
+            return "NVRM_EVENT_WAIT"
+        }
+        return nil
+    }
+}
+
 public struct VTDDiagnostics: Equatable, Sendable {
     public enum Condition: String, Sendable {
         case match, mismatch, unknown, notRequested, optionNotDetected
@@ -101,7 +125,7 @@ public struct VTDDiagnostics: Equatable, Sendable {
 
     public enum Activity: String, Sendable {
         case queued, completed, ready, wakeRequested, assisted, accepted, batchAccepted, paired
-        case noRecord, unavailable, unknown
+        case fifthDirect, noRecord, unavailable, unknown
     }
 
     public struct Policy: Equatable, Sendable {
@@ -117,6 +141,7 @@ public struct VTDDiagnostics: Equatable, Sendable {
     public let dma: DMARemap
     public let fence: NVKFenceDiagnostics
     public let readyBatch: VTDEvidence.ReadyBatch?
+    public let fifthDirectCount: UInt64?
     public let policies: [Policy]
     public let configReadable: Bool
     public let sampledAt: Date?
@@ -126,6 +151,7 @@ public struct VTDDiagnostics: Equatable, Sendable {
         dma = evidence.dma
         fence = NVKFenceDiagnostics(driver: driver, service: service, activity: evidence.fence, reuse: evidence.fenceReuse)
         readyBatch = driver?.vtdPolicyKeys.contains(.readyBatch) == true ? evidence.readyBatch : nil
+        fifthDirectCount = driver?.vtdPolicyKeys.contains(.p010) == true ? evidence.fifthDirectCount : nil
         sampledAt = evidence.sampledAt
         configReadable = driver?.conf != nil
         policies = VTDPolicy.allCases.map { key in
@@ -141,11 +167,11 @@ public struct VTDDiagnostics: Equatable, Sendable {
                 condition = .optionNotDetected
             } else if !recognized || driver?.conf == nil {
                 condition = .unknown
-            } else if value != (key == .sweep ? "1" : "applevtd") {
+            } else if !key.requested(value) {
                 condition = .notRequested
-            } else if key != .sweep && service == .unreadable {
+            } else if value == "applevtd" && service == .unreadable {
                 condition = .unknown
-            } else if key != .sweep && service == .absent {
+            } else if value == "applevtd" && service == .absent {
                 condition = .mismatch
             } else {
                 blockedBy = driver?.conf.flatMap { key.blocker(in: $0) }
@@ -162,6 +188,8 @@ public struct VTDDiagnostics: Equatable, Sendable {
                 case .peer: activity = .paired
                 case .sweep: activity = .unknown
                 }
+            } else if recognized && key == .p010 && evidence.fifthDirectCount != nil {
+                activity = .fifthDirect
             } else if recognized && key == .submit && evidence.wakeRequested {
                 activity = .wakeRequested
             } else if recognized && key == .submit && evidence.assistReady {
@@ -186,10 +214,13 @@ public struct VTDDiagnostics: Equatable, Sendable {
         for policy in policies {
             let value = policy.value ?? (configReadable ? "unset" : "unreadable")
             let blocker = policy.blockedBy.map { " | blockedBy=\($0)" } ?? ""
-            let label = policy.key == .sweep ? "profile" : "AppleVTD"
+            let label = policy.key.isGlobalOverride(policy.value) ? "global" : (policy.key == .sweep ? "profile" : "AppleVTD")
             var line = "  \(policy.key.rawValue)=\(value) | \(label) condition=\(policy.condition.rawValue)\(blocker) | evidence=\(policy.activity.rawValue)"
             if policy.key == .readyBatch, let readyBatch {
                 line += " | processAccepted=\(readyBatch.accepted) | sampledDepth=\(readyBatch.depth)"
+            }
+            if policy.key == .p010, let fifthDirectCount {
+                line += " | fifthDirectAtSample=\(fifthDirectCount)"
             }
             line += " | capability=\(policy.supported.map(String.init) ?? "unavailable")"
             lines.append(line)
@@ -206,6 +237,7 @@ public struct VTDEvidence: Equatable, Sendable {
     }
 
     var readyBatch: ReadyBatch?
+    var fifthDirectCount: UInt64?
     var hasWindowServerPID = false
     public var dma: DMARemap = .unknown
     public var fence: NVKFenceDiagnostics.Activity = .unverified
@@ -245,8 +277,13 @@ public struct VTDEvidence: Equatable, Sendable {
                 if let serverStarted, let stamp = event.timestamp {
                     guard let time = clock.date(from: stamp), time >= serverStarted else { continue }
                 }
-                if message.wholeMatch(of: /P010 linear VRAM queued=[1-9][0-9]* bytes=[1-9][0-9]*/) != nil {
+                if message.wholeMatch(of: /P010 linear VRAM queued=[1-9][0-9]* bytes=[1-9][0-9]*(?: reused=[0-9]+)?/) != nil {
                     result.observed.insert(.p010)
+                }
+                // The fifth UHD lease is recorded separately from a linear VRAM upload.
+                if let match = message.wholeMatch(of: /P010 fifth direct t=[1-9][0-9]* bytes=[1-9][0-9]* count=([1-9][0-9]*)/),
+                   let count = UInt64(match.1) {
+                    result.fifthDirectCount = max(result.fifthDirectCount ?? 0, count)
                 }
                 if message.wholeMatch(of: /surface-in linear VRAM (?:alias )?completed=[1-9][0-9]* bytes=[1-9][0-9]*/) != nil {
                     result.observed.insert(.surface)
@@ -348,6 +385,7 @@ public actor VTDEvidenceReader {
         var compositor = """
             (process == "WindowServer" AND sender == "NVMTLDriver" AND
             (eventMessage BEGINSWITH "P010 linear VRAM queued=" OR
+             eventMessage BEGINSWITH "P010 fifth direct t=" OR
              eventMessage BEGINSWITH "surface-in linear VRAM completed=" OR
              eventMessage BEGINSWITH "surface-in linear VRAM alias completed=" OR
              eventMessage BEGINSWITH "NVMTL submit ahead delayed " OR
@@ -435,6 +473,7 @@ public actor VTDEvidenceReader {
                                                      windowServerPID: server?.pid, serverStarted: server?.started)
                     evidence.observed = activity.observed
                     evidence.readyBatch = activity.readyBatch
+                    evidence.fifthDirectCount = activity.fifthDirectCount
                     evidence.hasWindowServerPID = activity.hasWindowServerPID
                     evidence.assistReady = activity.assistReady
                     evidence.wakeRequested = activity.wakeRequested

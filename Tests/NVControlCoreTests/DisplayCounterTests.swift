@@ -2,6 +2,27 @@ import XCTest
 @testable import NVControlCore
 
 final class DisplayCounterTests: XCTestCase {
+    func testCounterTilesAndHeadPairsStayWithinTheirGroups() {
+        let groups = DisplayCounter.Group.allCases
+        XCTAssertEqual(groups, [.general, .retries, .phase, .prezero])
+        let counters = DisplayCounter.allCases
+        XCTAssertEqual(groups.map { group in counters.filter { $0.group == group }.count }, [16, 10, 9, 4])
+        for group in groups {
+            XCTAssertEqual(Set(group.highlights).count, 2)
+            XCTAssertTrue(group.highlights.allSatisfy { !$0.isEmpty && $0.allSatisfy { $0.group == group } })
+            for pair in group.pairs {
+                XCTAssertEqual(pair.h0.group, group)
+                XCTAssertEqual(pair.h1.group, group)
+                XCTAssertEqual(pair.h0.rawValue.replacingOccurrences(of: "_h0", with: "_h1"), pair.h1.rawValue)
+            }
+        }
+        XCTAssertEqual(DisplayCounter.Group.retries.pairs.count, 5)
+        XCTAssertEqual(DisplayCounter.Group.phase.pairs.count, 3)
+        XCTAssertEqual(DisplayCounter.Group.general.highlights, [[.waitFrame], [.expired]])
+        XCTAssertEqual(DisplayCounter.Group.retries.highlights, [[.tailOK0, .tail0], [.tailOK1, .tail1]])
+        XCTAssertEqual(DisplayCounter.Group.phase.highlights, [[.phaseLate0, .phaseDeferred0], [.phaseLate1, .phaseDeferred1]])
+    }
+
     private let drivers = [LoadedKextInfo(bundleId: "com.nullmoth.NVAccel", version: "3", uuid: UUID().uuidString)]
 
     func testPhaseMaskAndReferenceValues() {
