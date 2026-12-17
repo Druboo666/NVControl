@@ -1,7 +1,28 @@
+import CoreServices
 import XCTest
 @testable import NVControlCore
 
 final class NVControlCoreTests: XCTestCase {
+    func testOnlyLoginItemOpenEventStartsInMenuBar() {
+        let event = NSAppleEventDescriptor(
+            eventClass: AEEventClass(kCoreEventClass),
+            eventID: AEEventID(kAEOpenApplication),
+            targetDescriptor: nil,
+            returnID: AEReturnID(kAutoGenerateReturnID),
+            transactionID: AETransactionID(kAnyTransactionID)
+        )
+        XCTAssertFalse(SystemAccess.isBackgroundLaunch(arguments: [], event: event))
+
+        event.setParam(NSAppleEventDescriptor(enumCode: OSType(keyAELaunchedAsLogInItem)),
+                       forKeyword: AEKeyword(keyAEPropData))
+        XCTAssertTrue(SystemAccess.isBackgroundLaunch(arguments: [], event: event))
+    }
+
+    func testCommandLineLaunchRequiresExplicitBackgroundFlag() {
+        XCTAssertFalse(SystemAccess.isBackgroundLaunch(arguments: ["NVControl"], event: nil))
+        XCTAssertTrue(SystemAccess.isBackgroundLaunch(arguments: ["NVControl", "--background"], event: nil))
+    }
+
     func testConfUserBlockPreservesOutsideLinesAndUpdatesAtomically() throws {
         let initial = """
         NVMTL_VRAM_HEADROOM_MB=768

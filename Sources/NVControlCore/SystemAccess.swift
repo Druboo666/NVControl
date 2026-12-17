@@ -1,3 +1,4 @@
+import CoreServices
 import CryptoKit
 import Darwin
 import Foundation
@@ -138,6 +139,13 @@ public enum SystemAccess {
     ]
 
     public static let backupRoot = "/Library/GPUBundles/nvmtl/backups"
+
+    package static func isBackgroundLaunch(arguments: [String], event: NSAppleEventDescriptor?) -> Bool {
+        if arguments.contains("--background") { return true }
+        // SMAppService.mainApp marks the open event instead of passing a command-line flag.
+        return event?.eventID == kAEOpenApplication
+            && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+    }
 
     public static func locateSmiBinary() -> String? {
         let fm = FileManager.default

@@ -114,6 +114,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
 
         if isUIWindowProcess {
+            // Only the menu bar agent should relaunch this child, even after session restore.
+            NSApp.disableRelaunchOnLogin()
             // Isolated UI window process: loads SwiftUI + Metal ONLY while the control window is open.
             // Closing the window exits this process so macOS reclaims 100% of Metal/NVK/SwiftUI RAM!
             if !acquireLock(filename: Self.windowLock) {
@@ -157,7 +159,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
 
         // Default process: ultra-lightweight Zero-Metal / Zero-SwiftUI Menu Bar Agent.
+        let backgroundLaunch = SystemAccess.isBackgroundLaunch(
+            arguments: CommandLine.arguments,
+            event: NSAppleEventManager.shared().currentAppleEvent
+        )
         if !acquireLock(filename: Self.agentLock) {
+            guard !backgroundLaunch else { exit(0) }
             DistributedNotificationCenter.default().postNotificationName(
                 kReopenNotificationName,
                 object: nil,
@@ -200,7 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             launchMenuDemo(modeArg: "--demo-rt")
         } else if CommandLine.arguments.contains("--demo-dlss") {
             launchMenuDemo(modeArg: "--demo-dlss")
-        } else if !CommandLine.arguments.contains("--background") {
+        } else if !backgroundLaunch {
             launchOrFocusUIWindow()
         }
     }
