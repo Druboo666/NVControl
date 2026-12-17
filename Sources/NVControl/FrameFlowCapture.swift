@@ -8,6 +8,7 @@ import SwiftUI
 func captureFlowPanel(at directory: URL, language: AppLanguage) async -> Bool {
     NSApp.setActivationPolicy(.prohibited)
     let model = FrameFlowModel()
+    model.timings = CommandLine.arguments.contains("--with-submission-timing")
     let panel = FrameFlowPanel(model: model, l: L10n(lang: language), visible: true)
     let hosted = NSHostingView(rootView: panel)
     let window = NSWindow(contentRect: NSRect(origin: .zero, size: hosted.fittingSize),
@@ -29,7 +30,8 @@ func captureFlowPanel(at directory: URL, language: AppLanguage) async -> Bool {
         guard let update = model.update else { throw CocoaError(.fileReadUnknown) }
         print("Live samples", model.samples.count, "displays",update.displays.count,
               "heads", update.displays.compactMap(\.head), "CPU", update.timings.commit.count,
-              "accepted", update.timings.acceptance.count, "GPU", update.timings.completion.count)
+              "accepted", update.timings.acceptance.count, "GPU", update.timings.completion.count,
+              "copy ms", update.interval?.copyMS ?? -1, "flips", update.interval?.latched ?? 0)
         try capture("live")
         try await Task.sleep(for: .milliseconds(280))
         try capture("live-next")

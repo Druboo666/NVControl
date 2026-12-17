@@ -7,6 +7,14 @@ public enum ChineseStrings {
 
     static let interface: [String: String] = [
         // System diagnostics
+        "High-frequency logging may affect playback. Timings overlap.": "高频日志可能影响播放，重叠时长不能相加。",
+        "Counters only. Detailed timing adds logging overhead.": "当前只读计数。详细计时会增加驱动日志开销。",
+        "Detailed timing": "详细计时",
+        "Surface sync marks": "图层同步标记",
+        "WindowServer marks pending and ready surfaces. One frame can have multiple marks.": "WindowServer 标记待完成和已就绪的图层，同一帧可能有多次标记。",
+        "Successful waits for the GPU to finish compositing before presentation.": "显示前，驱动等待 GPU 合成完成并成功返回的次数。",
+        "Buffered flips confirmed across outputs. Panel scanout is unmeasured.": "所有显示头确认完成的缓冲区翻转次数，不代表面板实际出光。",
+        "Activity per second · Mean copy time": "每秒活动次数与平均拷贝耗时",
         "P010 binding": "P010 图层绑定",
         "First observed P010 binding to commit of the same command. No matched video input is shown as a dash.": "同一命令中从首次观测到 P010 图层绑定到提交的间隔。没有匹配的视频输入时显示横线。",
         "AppleVTD at launch · {0} · Configured {1} · Supplied {2}": "启动时 AppleVTD · {0} · 已配置 {1} 项 · 驱动补入 {2} 项",

@@ -61,7 +61,9 @@ struct FlowRibbon: View {
 
 @MainActor @Observable
 final class FrameFlowModel {
-    var timings = true
+    // A diagnostic subscription enables additional work inside WindowServer.
+    // Keep normal monitoring passive unless the user explicitly opts in.
+    var timings = false
     var paused = false
     var archive = false
     var samples: [FlowUpdate] = []
@@ -105,7 +107,7 @@ struct FrameFlowPanel: View {
     let l: L10n
     let visible: Bool
     @Environment(\.dismiss) private var dismiss
-    @State private var stage: FlowStage = .commit
+    @State private var stage: FlowStage = .copy
 
     private var enabled: Bool { visible && !model.archive && !model.paused }
 
@@ -131,7 +133,7 @@ struct FrameFlowPanel: View {
                 liveControls
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        StageBoard(l: l, sample: model.update, active: enabled, selection: $stage)
+                        StageBoard(l: l, sample: model.update, active: enabled, detailed: model.timings, selection: $stage)
                         FlowDisplayList(l: l, model: model, active: enabled)
                         FlowAdvice(l: l, interval: model.update?.interval)
                     }
@@ -162,14 +164,17 @@ struct FrameFlowPanel: View {
             StatusPill(text: model.paused ? l.t("Đã dừng", "Paused") :
                         (model.update?.interval == nil ? l.flowPending : l.t("Đang lấy mẫu", "Sampling")),
                        tone: enabled && model.update?.interval != nil ? .positive : .neutral, icon: "circle.fill")
-            Text(l.t("Hoạt động trong khoảng đo. Các giai đoạn có thể chồng lấp.",
-                     "Interval activity · Overlapping timings cannot be added."))
+            Text(model.timings
+                 ? l.t("Nhật ký tần suất cao có thể ảnh hưởng đến phát video. Không cộng các khoảng thời gian.",
+                       "High-frequency logging may affect playback. Timings overlap.")
+                 : l.t("Chỉ đọc bộ đếm. Bật đo chi tiết sẽ tăng tải ghi nhật ký.",
+                       "Counters only. Detailed timing adds logging overhead."))
                 .font(.system(size: 11.5))
-                .foregroundStyle(NVTheme.textSecondary)
+                .foregroundStyle(model.timings ? NVTheme.warning : NVTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
-            Toggle(l.t("Thời gian gửi", "Submission timing"), isOn: Binding(
-                get: { model.timings }, set: { model.timings = $0; model.reset() }
+            Toggle(l.t("Đo chi tiết", "Detailed timing"), isOn: Binding(
+                get: { model.timings }, set: { model.timings = $0; stage = $0 ? .commit : .copy; model.reset() }
             ))
             .toggleStyle(.switch).controlSize(.mini).tint(NVTheme.accent)
             .disabled(model.paused)
@@ -190,8 +195,8 @@ struct FrameFlowPanel: View {
         HStack(spacing: 10) {
             Image(systemName: "clock")
             if let current = model.update {
-                Text(current.time, style: .time)
-                Text(String(format: "%.2f s", current.interval?.seconds ?? 0))
+                Text(current.time.formatted(date: .omitted, time: .standard))
+                Text(current.interval.map { String(format: "%.2f s", $0.seconds) } ?? "—")
             }
             let end = max(1, model.samples.count - 1)
             Slider(value: Binding(get: { Double(model.selectedIndex ?? end) }, set: {
@@ -208,11 +213,14 @@ struct FrameFlowPanel: View {
     }
 }
 
-private enum FlowStage: Int, CaseIterable {
-    case binding, commit, acceptance, completion, copy
+private enum FlowStage: Int {
+    case binding, commit, acceptance, completion, marks, waits, copy, flips
 
     var icon: String {
         switch self {
+        case .marks: "square.stack.3d.up"
+        case .waits: "timer"
+        case .flips: "display"
         case .binding: "film"
         case .commit: "cpu"
         case .acceptance: "arrow.triangle.swap"
@@ -223,6 +231,9 @@ private enum FlowStage: Int, CaseIterable {
 
     func name(_ l: L10n) -> String {
         switch self {
+        case .marks: l.t("Đánh dấu đồng bộ", "Surface sync marks")
+        case .waits: l.t("Chờ GPU", "GPU waits")
+        case .flips: l.t("Đã xác nhận lật", "Confirmed flips")
         case .binding: l.t("Gắn P010", "P010 binding")
         case .commit: l.t("Gửi lệnh CPU", "CPU submission")
         case .acceptance: l.t("Hàng đợi nhận", "Queue acceptance")
@@ -236,6 +247,9 @@ private enum FlowStage: Int, CaseIterable {
         let t = sample.timings
         let metric: FlowTimings.Measurement
         switch self {
+        case .marks: return (nil, interval.marks.map { Int(clamping: $0) })
+        case .waits: return (nil, interval.waits.map { Int(clamping: $0) })
+        case .flips: return (nil, interval.latched.map { Int(clamping: $0) })
         case .binding: metric = t.binding
         case .commit: metric = t.commit
         case .acceptance: metric = t.acceptance
@@ -247,6 +261,15 @@ private enum FlowStage: Int, CaseIterable {
 
     func detail(_ l: L10n, sample: FlowUpdate?) -> String {
         switch self {
+        case .marks:
+            return l.t("Dấu chờ và sẵn sàng của WindowServer. Một khung có thể có nhiều dấu.",
+                       "WindowServer marks pending and ready surfaces. One frame can have multiple marks.")
+        case .waits:
+            return l.t("Số lần trình điều khiển chờ GPU hoàn thành ghép hình rồi mới tiếp tục.",
+                       "Successful waits for the GPU to finish compositing before presentation.")
+        case .flips:
+            return l.t("Các lần lật bộ đệm được xác nhận trên mọi đầu ra. Không đo ánh sáng màn hình.",
+                       "Buffered flips confirmed across outputs. Panel scanout is unmeasured.")
         case .binding:
             return l.t("Từ lúc gắn P010 đến khi gửi cùng lệnh. Dấu gạch ngang nếu thiếu mẫu.",
                        "First observed P010 binding to commit of the same command. No matched video input is shown as a dash.")
@@ -271,13 +294,18 @@ private struct StageBoard: View {
     let l: L10n
     let sample: FlowUpdate?
     let active: Bool
+    let detailed: Bool
     @Binding var selection: FlowStage
+    private var stages: [FlowStage] {
+        detailed ? [.binding,.commit,.acceptance,.completion,.copy] : [.marks,.waits,.copy,.flips]
+    }
 
     var body: some View {
         ProCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text(l.t("Thời gian trung bình", "Mean interval timings"))
+                    Text(detailed ? l.t("Thời gian trung bình", "Mean interval timings")
+                                  : l.t("Hoạt động theo giây · Thời gian sao chép trung bình", "Activity per second · Mean copy time"))
                         .font(.system(size: 12, weight: .semibold))
                     Spacer()
                     Text("WindowServer  ·  NVMTL  →  NVAccel  →  NVRMFB")
@@ -285,12 +313,12 @@ private struct StageBoard: View {
                         .foregroundStyle(NVTheme.textSecondary)
                 }
                 HStack(spacing: 8) {
-                    ForEach(FlowStage.allCases, id: \.rawValue) { stage in
+                    ForEach(stages, id: \.rawValue) { stage in
                         stageButton(stage)
                     }
                 }
                 HStack(spacing: 0) {
-                    ForEach(FlowStage.allCases, id: \.rawValue) { stage in
+                    ForEach(stages, id: \.rawValue) { stage in
                         let reading = stage.reading(sample)
                         let rate = reading.count.map { Double($0) / (sample?.interval?.seconds ?? 1) }
                         ZStack {
@@ -331,6 +359,8 @@ private struct StageBoard: View {
 
     private func stageButton(_ stage: FlowStage) -> some View {
         let reading = stage.reading(sample)
+        let rate = reading.count.map { Double($0) / (sample?.interval?.seconds ?? 1) }
+        let showsRate = !detailed && stage != .copy
         return Button {
             selection = stage
         } label: {
@@ -338,15 +368,15 @@ private struct StageBoard: View {
                 HStack(spacing: 5) {
                     Text(stage.name(l)).font(.system(size: 12, weight: .medium))
                     Spacer()
-                    if stage != .copy { Image(systemName: "arrow.right").foregroundStyle(NVTheme.textSecondary) }
+                    if stage != stages.last { Image(systemName: "arrow.right").foregroundStyle(NVTheme.textSecondary) }
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(l.ms(reading.ms))
+                    Text(showsRate ? rate.map { String(format: "%.1f /s", $0) } ?? "—" : l.ms(reading.ms))
                         .font(.system(size: 16, weight: .semibold, design: .rounded))
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                     Spacer(minLength: 0)
-                    if let count = reading.count { Text("×\(count)").font(.caption2).foregroundStyle(NVTheme.textSecondary) }
+                    if let count = reading.count, !showsRate { Text("×\(count)").font(.caption2).foregroundStyle(NVTheme.textSecondary) }
                 }
                 .monospacedDigit()
             }
