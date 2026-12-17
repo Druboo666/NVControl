@@ -308,6 +308,14 @@ public actor VTDEvidenceReader {
         self.query = { _ in await query() }
     }
 
+    // Filter by PID before log show formats messages from unrelated processes.
+    // The parser still verifies boot, image and process lifetime independently.
+    static func startupPredicate(server: WindowServerSession?) -> String {
+        let kernel = #"processID == 0 AND eventMessage BEGINSWITH "NVRM-xnu: DMA remap ""#
+        guard let server else { return kernel }
+        return "(\(kernel)) OR (processID == \(server.pid) AND \(NVKFenceDiagnostics.logPredicate))"
+    }
+
     // NVRM emits the mapping decision during initialization. Avoid scanning hours
     // of WindowServer traffic on a long-running host. A missed record stays unknown.
     private static func startupLogs(server: WindowServerSession?) async -> (driver: String?, serverLaunch: String?) {
@@ -315,13 +323,11 @@ public actor VTDEvidenceReader {
         var length = MemoryLayout<timeval>.size
         guard sysctlbyname("kern.boottime", &boot, &length, nil, 0) == 0, boot.tv_sec > 0 else { return (nil, nil) }
         let start = Date(timeIntervalSince1970: Double(boot.tv_sec))
-        let kernel = #"process == "kernel" AND eventMessage BEGINSWITH "NVRM-xnu: DMA remap ""#
-        let marker = NVKFenceDiagnostics.logPredicate
-        let predicate = server == nil ? kernel : "(\(kernel)) OR \(marker)"
-        async let driver = startupLog(from: start, predicate: predicate)
+        async let driver = startupLog(from: start, predicate: startupPredicate(server: server))
         // A restarted WindowServer may have missed the boot window entirely.
         if let server, server.started.timeIntervalSince(start) > 180,
            Date.now.timeIntervalSince(server.started) > 120 {
+            let marker = "processID == \(server.pid) AND \(NVKFenceDiagnostics.logPredicate)"
             let launch = await startupLog(from: server.started, predicate: marker)
             return await (driver, launch)
         }
@@ -352,7 +358,9 @@ public actor VTDEvidenceReader {
              eventMessage BEGINSWITH "NVMTL adjacent submit accepted=" OR
              eventMessage BEGINSWITH "NVMTL ready batch accepted="))
             """
-        if server != nil { compositor += " OR " + NVKFenceDiagnostics.logPredicate }
+        if let server {
+            compositor = "processID == \(server.pid) AND (\(compositor) OR \(NVKFenceDiagnostics.logPredicate))"
+        }
         async let startup = startupLogs(server: server)
         let events = await SystemAccess.runProcess(executable: "/usr/bin/log",
             arguments: ["show", "--style", "ndjson", "--predicate", compositor, "--last", "2m"], timeoutSeconds: 6)

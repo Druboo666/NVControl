@@ -81,6 +81,23 @@ final class NVKFenceDiagnosticsTests: XCTestCase {
         }
     }
 
+    func testStartupQueryRestrictsBothMarkersToCurrentWindowServerAndDMAToKernel() {
+        let dma = "NVRM-xnu: DMA remap enabled (system 1 device 0)"
+        for session in [server, nil] {
+            let predicate = NSPredicate(format: VTDEvidenceReader.startupPredicate(server: session))
+            func accepts(_ pid: Int32, _ message: String) -> Bool {
+                predicate.evaluate(with: ["processID": pid, "eventMessage": message] as [String: Any])
+            }
+            XCTAssertTrue(accepts(0, dma))
+            XCTAssertFalse(accepts(server.pid, dma))
+            for message in [marker, reuse] {
+                XCTAssertEqual(accepts(server.pid, message), session != nil)
+                XCTAssertFalse(accepts(server.pid + 1, message))
+                XCTAssertFalse(accepts(0, message))
+            }
+        }
+    }
+
     func testCurrentBootProcessAndImageAreRequiredEvenWithCachedFilename() {
         func activity(_ lines: String) -> NVKFenceDiagnostics.Activity {
             server.activities(in: .init(driver: lines, recent: ""), boot: boot).wait
