@@ -41,7 +41,30 @@ public enum DisplayCounter: String, CaseIterable, Sendable {
     case displayHits = "nvrmfb_vram_prezero_display_hits"
     case displayMisses = "nvrmfb_vram_prezero_display_misses"
 
-    public enum Group: Sendable { case general, retries, phase, prezero }
+    public enum Group: String, CaseIterable, Identifiable, Sendable {
+        case general, retries, phase, prezero
+
+        public var id: Self { self }
+
+        public var highlights: [[DisplayCounter]] {
+            switch self {
+            case .general: [[.waitFrame], [.expired]]
+            case .retries: [[.tailOK0, .tail0], [.tailOK1, .tail1]]
+            case .phase: [[.phaseLate0, .phaseDeferred0], [.phaseLate1, .phaseDeferred1]]
+            case .prezero: [[.displayHits], [.displayMisses]]
+            }
+        }
+
+        /// H0 and H1 represent driver heads, independent of NSScreen order.
+        public var pairs: [(h0: DisplayCounter, h1: DisplayCounter)] {
+            switch self {
+            case .retries: [(.tail0, .tail1), (.tailOK0, .tailOK1), (.tailBusy0, .tailBusy1),
+                            (.tailExpired0, .tailExpired1), (.tailCancelled0, .tailCancelled1)]
+            case .phase: [(.phaseChecks0, .phaseChecks1), (.phaseLate0, .phaseLate1), (.phaseDeferred0, .phaseDeferred1)]
+            case .general, .prezero: []
+            }
+        }
+    }
     public var group: Group {
         switch self {
         case .tail0, .tailOK0, .tailBusy0, .tailExpired0, .tailCancelled0,

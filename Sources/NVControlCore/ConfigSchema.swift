@@ -899,5 +899,31 @@ public enum DriverCatalog {
         )
     ]
 
-    public static let byId: [String: SettingDescriptor] = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+    // System-only controls are intentionally excluded from performance presets,
+    // generic search and portable profiles. They use the same reviewed write plan.
+    public static let windowServer: [SettingDescriptor] = {
+        let off = EnumOption(value: "0", label: "Off")
+        let vtd = EnumOption(value: "applevtd", label: "AppleVTD")
+        func setting(_ key: String, _ title: String, _ modes: [EnumOption]) -> SettingDescriptor {
+            SettingDescriptor(id: key, group: .performance, title: title, subtitle: key,
+                              storage: .confUserBlock, key: key, kind: .choice([off] + modes), effect: .relogin)
+        }
+        let metal = VTDPolicy.allCases.map { policy in
+            let title = switch policy {
+            case .p010: "P010 linear VRAM"
+            case .surface: "IOSurface linear VRAM"
+            case .submit: "Early submission thread"
+            case .followup: "Adjacent submissions"
+            case .readyBatch: "Ready batches"
+            case .peer: "Paired callbacks"
+            case .sweep: "P010 active sweep"
+            }
+            return setting(policy.rawValue, title, policy == .sweep ? [EnumOption(value: "1", label: "On")] : [vtd])
+        }
+        return metal + [setting(NVKFenceDiagnostics.key, "NVK · Single binary fence wait",
+                                [vtd, EnumOption(value: "WindowServer", label: "WindowServer")])]
+    }()
+
+    public static let editable = all + windowServer
+    public static let byId: [String: SettingDescriptor] = Dictionary(uniqueKeysWithValues: editable.map { ($0.id, $0) })
 }

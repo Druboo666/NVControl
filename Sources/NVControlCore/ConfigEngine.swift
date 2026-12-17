@@ -353,7 +353,7 @@ public enum ConfigEngine {
 
     public static func readAllValues(confText: String, bootArgs: String) -> [String: String] {
         var map: [String: String] = [:]
-        for desc in DriverCatalog.all {
+        for desc in DriverCatalog.editable {
             let value: String?
             switch desc.storage {
             case .bootArg:
@@ -393,7 +393,7 @@ public enum ConfigEngine {
         var needsReboot = false
         var needsRelogin = false
 
-        for desc in DriverCatalog.all {
+        for desc in DriverCatalog.editable {
             guard desiredValues.keys.contains(desc.id) else { continue }
             let rawDesired = desiredValues[desc.id] ?? nil
             if rawDesired == currentValues[desc.id] { continue }

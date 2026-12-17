@@ -457,7 +457,31 @@ final class VTDDiagnosticsTests: XCTestCase {
         XCTAssertTrue(previous.observed.isEmpty)
     }
 
-    func testEveryPresetPreservesReadOnlyVTDPolicies() throws {
+    func testCurrentP010LogFormatsAndIndependentFifthTransfer() throws {
+        func ws(_ message: String, pid: Int = 21) -> String {
+            event(message, sender: plugin, process: "/System/WindowServer", pid: pid)
+        }
+        let upload = "P010 linear VRAM queued=1 bytes=24883200 reused=0"
+        let fifth = "P010 fifth direct t=3924873 bytes=24883200 count=7"
+        XCTAssertEqual(parse(ws(upload)).observed, [.p010])
+        XCTAssertTrue(parse(ws(upload + " extra")).observed.isEmpty)
+        let marker = parse(ws(fifth), ws("P010 fifth direct t=121 bytes=24883200 count=2"))
+        XCTAssertTrue(marker.observed.isEmpty)
+        XCTAssertEqual(marker.fifthDirectCount, 7)
+        let conf = "NVMTL_P010_LINEAR_VRAM=applevtd"
+        let driver = DriverSettings(conf: conf, bootArgs: nil, keys: [VTDPolicy.p010.rawValue, "applevtd"], gpu: GpuHardwareInfo())
+        let view = VTDDiagnostics(service: .detected, evidence: marker, driver: driver)
+        XCTAssertEqual(view.policies.first { $0.key == .p010 }?.activity, .fifthDirect)
+        XCTAssertTrue(view.reportLines.contains { $0.contains("fifthDirectAtSample=7") })
+        XCTAssertNil(VTDDiagnostics(service: .detected, evidence: marker, driver: nil).fifthDirectCount)
+        for invalid in [ws(fifth, pid: 99), ws(fifth + " extra"), ws(fifth + "0000000000000000000000000"),
+                        ws("P010 fifth direct t=1 bytes=24883200 count=0"),
+                        event(fifth, sender: UUID(), process: "/System/WindowServer", pid: 21)] {
+            XCTAssertNil(parse(invalid).fifthDirectCount)
+        }
+    }
+
+    func testEveryPresetPreservesWindowServerPolicies() throws {
         let lines = VTDPolicy.allCases.map { "\($0.rawValue)=\($0 == .sweep ? "1" : "applevtd")" }
             + ["NVMTL_P010_MAPPING_PROFILE=dual-pool-ring", "UNMANAGED_FUTURE_KEY=keep"]
         let overrides = lines.dropFirst().joined(separator: "\n")

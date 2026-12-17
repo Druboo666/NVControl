@@ -1035,7 +1035,7 @@ final class AppViewModel {
         rawBootArgs = snapshot.bootArgs ?? ""
         savedValues = snapshot.overrides
         draftValues = [:]
-        for desc in DriverCatalog.all {
+        for desc in DriverCatalog.editable {
             draftValues.updateValue(savedValues[desc.id], forKey: desc.id)
         }
         if edits.contains(where: { !snapshot.supportedIDs.contains($0.id) }) {
@@ -1163,7 +1163,7 @@ final class AppViewModel {
     }
 
     func discardChanges() {
-        for desc in DriverCatalog.all {
+        for desc in DriverCatalog.editable {
             draftValues.updateValue(savedValues[desc.id], forKey: desc.id)
         }
         rebuildPlanCache()
@@ -1328,7 +1328,9 @@ final class AppViewModel {
                 showToast(l10n.unavailable, isError: true)
                 return
             }
-            draftValues = imported
+            // Portable profiles don't manage machine-specific WindowServer overrides.
+            draftValues = draftValues.filter { id, _ in DriverCatalog.windowServer.contains { $0.id == id } }
+                .merging(imported) { _, value in value }
             rebuildPlanCache()
             showToast(
                 l10n.t("Đã nạp hồ sơ từ \(url.lastPathComponent). Kiểm tra thanh dưới và bấm Áp dụng để lưu.",

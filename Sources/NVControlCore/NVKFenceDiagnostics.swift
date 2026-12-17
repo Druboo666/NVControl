@@ -10,7 +10,7 @@ public struct NVKFenceDiagnostics: Equatable, Sendable {
     static let logPredicate = #"(eventMessage == "\#(marker)" OR eventMessage == "\#(reuseMarker)")"#
 
     public enum Condition: String, Sendable {
-        case defaultOff, matched, serviceAbsent, otherProcess, eventWaitDisabled, optionNotDetected, unknown
+        case defaultOff, off, matched, serviceAbsent, otherProcess, eventWaitDisabled, optionNotDetected, unknown
     }
 
     public enum Activity: String, Sendable {
@@ -42,7 +42,9 @@ public struct NVKFenceDiagnostics: Equatable, Sendable {
             condition = .defaultOff
             return
         }
-        if ConfigEngine.confAssignment(from: conf, key: "NVRM_EVENT_WAIT")?.first == "0" {
+        if value == "0" {
+            condition = .off
+        } else if ConfigEngine.confAssignment(from: conf, key: "NVRM_EVENT_WAIT")?.first == "0" {
             condition = .eventWaitDisabled
         } else if value == "applevtd" {
             switch service {
