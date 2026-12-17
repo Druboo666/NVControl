@@ -40,7 +40,8 @@ Monitor temperature, power and GPU load while you work. Set a frame limit for on
 - **GPU 与显示计数** 用四张卡片显示长等待与拷贝过期、两屏追加重试成功与受理、VBL 迟到与延后，以及显存预清零池命中与未命中。大号数字是最近采样区间的增量，下方是累计值。点击卡片打开对应明细，弹窗内可以切换组别。过期和跳过可能重叠，视频丢帧数请以播放器为准。
 - 手动将 `NVMTL_P010_LINEAR_VRAM` 或 `NVMTL_SURFIN_LINEAR_VRAM` 设为 `1` 会跳过进程与 AppleVTD 筛选。NVControl 保留并提示现有值。若驱动记录了 P010 第五路直传，“运行记录”会显示该次采样时的进程累计次数。
 - **系统**页单独列出 NVK 限时等待调用和相邻栅栏的事件计数复用。两条记录都按启动会话、WindowServer 进程和 NVK 映像核验。日志缺失时，实际执行情况仍待确认。
-- WindowServer 策略按驱动支持、文件值、配置条件和运行记录分列。配对回调要求就绪批次和内联调度等条件，P010 主动清理仅适用于 `dual-pool-ring`。早唤醒请求和工作线程参与提交分开识别。
+- WindowServer 策略按驱动支持、文件值、配置条件和运行记录分列。配对回调要求就绪批次和内联调度等条件。早唤醒请求和工作线程参与提交分开识别。
+- P010 线性显存和主动清理都要求 `NVMTL_P010_ASYNC=1`，主动清理还要求 `NVMTL_P010_MAPPING_PROFILE=dual-pool-ring`。选择 `NVMTL_SURFIN_UPLOAD=cpu` 会阻断这两项以及 IOSurface 线性显存。NVControl 在设置预览和运行记录中提示缺少的条件，保留原配置。
 - 拷贝重试和 VBL 相位按显示头 H0、H1 统计。H0 参考比较中的“额外判迟”表示通过参考相位多识别的迟到回调。显存预清零池另列命中与未命中。首次采样或策略变化后显示“待采样”，缺少读数时显示“不可用”。
 - 本地构建与发布：
 
@@ -184,7 +185,9 @@ The independent `NVMTL_WS_READY_BATCH=applevtd` policy shares the AppleVTD, idle
 
 Setting `NVMTL_P010_LINEAR_VRAM` or `NVMTL_SURFIN_LINEAR_VRAM` to `1` manually bypasses process and AppleVTD filtering. NVControl preserves and flags these existing overrides. When the installed driver logs a fifth direct P010 transfer, **Runtime records** shows the process total at that sample.
 
-NVK timed waits and adjacent fence event count reuse have separate markers. NVControl verifies each against the boot, WindowServer lifetime and NVK image. The Metal policy table separates capability, configuration, eligibility and observed activity. Peer scheduling requires ready batches and inline scheduling. The active P010 sweep requires `dual-pool-ring`. An early wake request leaves worker execution unconfirmed.
+NVK timed waits and adjacent fence event count reuse have separate markers. NVControl verifies each against the boot, WindowServer lifetime and NVK image. The Metal policy table separates capability, configuration, eligibility and observed activity. Peer scheduling requires ready batches and inline scheduling. An early wake request leaves worker execution unconfirmed.
+
+P010 linear VRAM and active sweep both require `NVMTL_P010_ASYNC=1`. Active sweep also requires `NVMTL_P010_MAPPING_PROFILE=dual-pool-ring`. Setting `NVMTL_SURFIN_UPLOAD=cpu` blocks both paths and IOSurface linear VRAM. The settings preview and runtime records identify unmet conditions while preserving the original configuration.
 
 Copy retries and VBL phase checks are grouped by display head. The H0 reference counter tracks additional late callbacks identified by the reference phase. The VRAM pre-zero pool has its own hit and miss counters. Changes need two samples under the same driver and policy. Missing readings appear as unavailable.
 

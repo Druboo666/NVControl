@@ -68,11 +68,16 @@ public enum VTDPolicy: String, CaseIterable, Sendable {
     // buffer compatibility and callback ordering are checked at submission.
     func blocker(in conf: String) -> String? {
         func value(_ key: String) -> String? { ConfigEngine.confAssignment(from: conf, key: key) }
+        // The linear P010 upload and the mapping pool sweep both run through
+        // nvmtl_upload_p010_binding. It accepts only the literal "1".
+        if self == .sweep, value("NVMTL_P010_MAPPING_PROFILE") != "dual-pool-ring" {
+            return "NVMTL_P010_MAPPING_PROFILE"
+        }
+        if self == .p010 || self == .sweep, value("NVMTL_P010_ASYNC") != "1" { return "NVMTL_P010_ASYNC" }
         switch self {
-        case .sweep:
-            return value("NVMTL_P010_MAPPING_PROFILE") == "dual-pool-ring" ? nil : "NVMTL_P010_MAPPING_PROFILE"
-        case .surface, .p010:
-            if value("NVMTL_NO_BUFREUSE") != nil { return "NVMTL_NO_BUFREUSE" }
+        case .surface, .p010, .sweep:
+            if value("NVMTL_SURFIN_UPLOAD") == "cpu" { return "NVMTL_SURFIN_UPLOAD" }
+            if self != .sweep, value("NVMTL_NO_BUFREUSE") != nil { return "NVMTL_NO_BUFREUSE" }
             if self == .surface, value("NVMTL_SURFIN_ORDERED")?.first == "0" { return "NVMTL_SURFIN_ORDERED" }
             return nil
         case .followup, .readyBatch, .peer:
@@ -169,13 +174,15 @@ public struct VTDDiagnostics: Equatable, Sendable {
                 condition = .unknown
             } else if !key.requested(value) {
                 condition = .notRequested
+            } else if let conf = driver?.conf, let blocker = key.blocker(in: conf) {
+                blockedBy = blocker
+                condition = .mismatch
             } else if value == "applevtd" && service == .unreadable {
                 condition = .unknown
             } else if value == "applevtd" && service == .absent {
                 condition = .mismatch
             } else {
-                blockedBy = driver?.conf.flatMap { key.blocker(in: $0) }
-                condition = blockedBy == nil ? .match : .mismatch
+                condition = .match
             }
             let activity: Activity
             if recognized && evidence.observed.contains(key) {
