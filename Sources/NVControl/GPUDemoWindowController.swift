@@ -432,59 +432,20 @@ final class GPUDemoWindowController: NSObject, NSWindowDelegate {
         root.wantsLayer = true
         root.layer?.backgroundColor = NSColor(red: 0.055, green: 0.063, blue: 0.075, alpha: 1.0).cgColor
 
-        let barHeight: CGFloat = 74
-        let topBar = NSView(frame: NSRect(x: 0, y: frame.height - barHeight, width: frame.width, height: barHeight))
-        topBar.autoresizingMask = [.width, .minYMargin]
-        topBar.wantsLayer = true
-        topBar.layer?.backgroundColor = NSColor(red: 0.090, green: 0.098, blue: 0.114, alpha: 1.0).cgColor
-
-        let hairline = NSView(frame: NSRect(x: 0, y: 0, width: frame.width, height: 1))
-        hairline.autoresizingMask = [.width]
-        hairline.wantsLayer = true
-        hairline.layer?.backgroundColor = NSColor(white: 1.0, alpha: 0.08).cgColor
-        topBar.addSubview(hairline)
-
-        let status = NSTextField(labelWithString: "")
-        status.frame = NSRect(x: 16, y: 42, width: 640, height: 20)
-        status.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-        status.textColor = NSColor(white: 0.94, alpha: 1.0)
-        status.autoresizingMask = [.width]
-        topBar.addSubview(status)
-        statusLabel = status
-
-        let hint = NSTextField(labelWithString: "")
-        hint.frame = NSRect(x: 16, y: 13, width: 640, height: 18)
-        hint.font = .systemFont(ofSize: 11, weight: .regular)
-        hint.textColor = NSColor(white: 0.60, alpha: 1.0)
-        hint.autoresizingMask = [.width]
-        topBar.addSubview(hint)
-        hintLabel = hint
-
-        // Row 1 (right-aligned): Benchmark (20s) + Stress Test (20x)
         let benchBtn = NSButton(title: "", target: self, action: #selector(toggleBenchmarkRun(_:)))
         benchBtn.bezelStyle = .rounded
-        benchBtn.frame = NSRect(x: frame.width - 288, y: 40, width: 144, height: 28)
-        benchBtn.autoresizingMask = [.minXMargin]
         benchBtn.font = .systemFont(ofSize: 11.5, weight: .semibold)
         benchBtn.contentTintColor = NSColor(red: 0.463, green: 0.725, blue: 0.0, alpha: 1.0)
-        topBar.addSubview(benchBtn)
         benchButton = benchBtn
 
         let stressBtn = NSButton(title: "", target: self, action: #selector(toggleStressTestRun(_:)))
         stressBtn.bezelStyle = .rounded
-        stressBtn.frame = NSRect(x: frame.width - 138, y: 40, width: 124, height: 28)
-        stressBtn.autoresizingMask = [.minXMargin]
         stressBtn.font = .systemFont(ofSize: 11.5, weight: .medium)
-        topBar.addSubview(stressBtn)
         stressButton = stressBtn
 
-        // Row 2 (right-aligned): GGX RT + RTAO toggle + View Mode Segment
         let rtBtn = NSButton(checkboxWithTitle: "", target: self, action: #selector(rtToggleChanged(_:)))
         rtBtn.state = rtEffectsEnabled ? .on : .off
-        rtBtn.frame = NSRect(x: frame.width - 536, y: 10, width: 134, height: 22)
-        rtBtn.autoresizingMask = [.minXMargin]
         rtBtn.font = .systemFont(ofSize: 11.5, weight: .medium)
-        topBar.addSubview(rtBtn)
         rtToggleButton = rtBtn
 
         let seg = NSSegmentedControl(
@@ -493,16 +454,21 @@ final class GPUDemoWindowController: NSObject, NSWindowDelegate {
             target: self,
             action: #selector(modeSegmentChanged(_:))
         )
-        seg.frame = NSRect(x: frame.width - 394, y: 8, width: 378, height: 26)
-        seg.autoresizingMask = [.minXMargin]
         seg.selectedSegment = mode.rawValue
-        topBar.addSubview(seg)
         modeSegment = seg
 
+        let topBar = BenchmarkToolbar(
+            benchmarkButton: benchBtn,
+            stressButton: stressBtn,
+            rayTracingButton: rtBtn,
+            modeControl: seg
+        )
         root.addSubview(topBar)
+        statusLabel = topBar.statusLabel
+        hintLabel = topBar.hintLabel
 
-        let view = InteractiveMetalView(frame: NSRect(x: 0, y: 0, width: frame.width, height: frame.height - barHeight))
-        view.autoresizingMask = [.width, .height]
+        let view = InteractiveMetalView(frame: .zero)
+        view.translatesAutoresizingMaskIntoConstraints = false
         view.metalLayer.device = device
         view.metalLayer.pixelFormat = .bgra8Unorm
         view.metalLayer.framebufferOnly = true
@@ -533,6 +499,15 @@ final class GPUDemoWindowController: NSObject, NSWindowDelegate {
             }
         }
         root.addSubview(view)
+        NSLayoutConstraint.activate([
+            topBar.topAnchor.constraint(equalTo: root.topAnchor),
+            topBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            topBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            view.topAnchor.constraint(equalTo: topBar.bottomAnchor),
+            view.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            view.bottomAnchor.constraint(equalTo: root.bottomAnchor)
+        ])
         metalView = view
 
         let hud = TelemetryOverlayView(frame: NSRect(x: 16, y: 16, width: 316, height: 84))
@@ -553,7 +528,7 @@ final class GPUDemoWindowController: NSObject, NSWindowDelegate {
 
     private func showResultOverlay(report: BenchmarkRunReport) {
         dismissResultOverlay()
-        guard let root = window?.contentView else { return }
+        guard let root = window?.contentView, let metalView else { return }
         let view = BenchmarkResultView(
             report: report,
             l10n: l10n,
@@ -576,16 +551,20 @@ final class GPUDemoWindowController: NSObject, NSWindowDelegate {
             }
         )
         let host = NSHostingView(rootView: view)
-        let cardW: CGFloat = 820
-        let cardH: CGFloat = report.isStressTest ? 635 : 575
-        host.frame = NSRect(
-            x: (root.bounds.width - cardW) * 0.5,
-            y: max(16, (root.bounds.height - 74 - cardH) * 0.5),
-            width: cardW,
-            height: cardH
-        )
-        host.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
+        host.sizingOptions = []
+        host.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(host)
+        let height = host.heightAnchor.constraint(equalToConstant: view.preferredHeight)
+        // Let the result scroll before AppKit grows the window to fit the card.
+        height.priority = .defaultLow
+        NSLayoutConstraint.activate([
+            host.centerXAnchor.constraint(equalTo: metalView.centerXAnchor),
+            host.centerYAnchor.constraint(equalTo: metalView.centerYAnchor),
+            host.topAnchor.constraint(greaterThanOrEqualTo: metalView.topAnchor, constant: 12),
+            host.bottomAnchor.constraint(lessThanOrEqualTo: metalView.bottomAnchor, constant: -12),
+            host.widthAnchor.constraint(equalToConstant: BenchmarkResultView.panelWidth),
+            height
+        ])
         resultHostView = host
     }
 
