@@ -508,13 +508,15 @@ final class AppViewModel {
         telemetryTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                let sampleDisplay = self.isMainWindowVisible && self.selectedTab == .system
+                let gpuID = self.gpuInfo.nvrmRegistryID
+                let sampleDisplay = self.isMainWindowVisible && self.selectedTab == .system && gpuID != nil
                 let (k, iokit) = await Task.detached(priority: .utility) {
                     (SystemAccess.readKernelTelemetry(includeDisplayCounters: sampleDisplay), SystemAccess.readIOKitGpuTelemetry())
                 }.value
                 guard !Task.isCancelled else { return }
-                if sampleDisplay && self.isMainWindowVisible && self.selectedTab == .system {
-                    self.counterInterval.record(k.displayCounters, at: ProcessInfo.processInfo.systemUptime, kexts: self.loadedKexts)
+                if sampleDisplay && self.isMainWindowVisible && self.selectedTab == .system && gpuID == self.gpuInfo.nvrmRegistryID {
+                    self.counterInterval.record(k.displayCounters, at: ProcessInfo.processInfo.systemUptime,
+                                                kexts: self.loadedKexts, policy: k.displayPolicy)
                 }
                 if self.isMainWindowVisible && self.selectedTab == .performance {
                     let controls = SystemAccess.readLiveKernelControls()
@@ -1001,7 +1003,12 @@ final class AppViewModel {
         isReloading = true
         defer { if request == reloadID { isReloading = false } }
         if driver != nil {
-            gpuInfo = SystemAccess.readGpuHardwareInfo()
+            let currentGPU = SystemAccess.readGpuHardwareInfo()
+            if currentGPU.nvrmRegistryID != gpuInfo.nvrmRegistryID {
+                vtd = nil
+                counterInterval = CounterInterval()
+            }
+            gpuInfo = currentGPU
             let path = SystemAccess.locateSmiBinary()
             if smiPath != path {
                 smiPath = path
@@ -1066,11 +1073,12 @@ final class AppViewModel {
     func loadSystemDiagnosticsIfNeeded(force: Bool = false) async {
         let request = reloadID
         let service = AppleVTDService.read()
-        if counterInterval.totals.isEmpty && selectedTab == .system {
+        if counterInterval.totals.isEmpty && selectedTab == .system && gpuInfo.nvrmRegistryID != nil {
             kernel = SystemAccess.readKernelTelemetry(includeDisplayCounters: true)
-            counterInterval.record(kernel.displayCounters, at: ProcessInfo.processInfo.systemUptime, kexts: loadedKexts)
+            counterInterval.record(kernel.displayCounters, at: ProcessInfo.processInfo.systemUptime,
+                                   kexts: loadedKexts, policy: kernel.displayPolicy)
         }
-        async let evidence = evidenceReader.read(kexts: loadedKexts, force: force)
+        async let evidence = evidenceReader.read(kexts: loadedKexts, gpu: gpuInfo, force: force)
         if force || !hasLoadedSystemDiagnostics {
             async let binsTask: [DriverBinaryInfo] = Task.detached(priority: .utility) { SystemAccess.readDriverBinaries() }.value
             async let backupsTask: [BackupEntry] = Task.detached(priority: .utility) { SystemAccess.listBackups() }.value

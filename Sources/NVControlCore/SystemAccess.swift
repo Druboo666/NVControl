@@ -202,6 +202,11 @@ public enum SystemAccess {
         for counter in counters {
             t.displayCounters[counter] = readSysctlUInt64("debug." + counter.rawValue)
         }
+        if includeDisplayCounters {
+            t.displayPolicy.retry = readSysctlInt32("debug.nvaccel_iop_copy_retry")
+            t.displayPolicy.phaseMask = readSysctlInt32("debug.nvrmfb_vbl_phase_mask")
+            t.displayPolicy.referenceSource = readSysctlInt32("debug.nvrmfb_vbl_phase_reference_source_h0")
+        }
         t.hasHealthReadings = refusedWiredAllocs != nil && t.displayCounters[.timeouts] != nil && t.displayCounters[.waits] != nil
         t.measuredWaitMaxUs = readSysctlUInt64("debug.nvaccel_surface_gpu_wait_max_us")
         if let value = readSysctlUInt64("debug.nvrmfb_vram_mapped_bytes") {
@@ -427,8 +432,8 @@ public enum SystemAccess {
 
     /// NVAccel and NVRM are sibling services on the same PCI device. Tie both
     /// readings to Metal's registry ID even when service enumeration order differs.
-    static func readGpuMemory(registryID: UInt64) -> (totalMB: Int?, bar1: Bar1Info) {
-        let missing = (nil as Int?, Bar1Info())
+    static func readGpuMemory(registryID: UInt64) -> (totalMB: Int?, bar1: Bar1Info, nvrmRegistryID: UInt64?) {
+        let missing = (nil as Int?, Bar1Info(), nil as UInt64?)
         guard registryID != 0, let matching = IORegistryEntryIDMatching(registryID) else { return missing }
         let accelerator = IOServiceGetMatchingService(kIOMainPortDefault, matching)
         guard accelerator != IO_OBJECT_NULL else { return missing }
@@ -452,7 +457,7 @@ public enum SystemAccess {
         let total = totalVramMB(totalMB: property("VRAM,totalMB") as? NSNumber,
                                 totalBytes: property("VRAM,totalsize") as? NSNumber,
                                 statisticsBytes: stats?["vramTotalBytes"] as? NSNumber)
-        return (total, readBar1Info(property: property))
+        return (total, readBar1Info(property: property), registryID)
     }
 
     static let versionPath = "/Library/NullMoth/driver-version"
@@ -541,6 +546,7 @@ public enum SystemAccess {
             info.hasTensorCores = nvidia != nil && GpuArchitecture.detectHasTensorCores(from: dev.name)
             info.recommendedVramMB = Int(dev.recommendedMaxWorkingSetSize / (1024 * 1024))
             let memory = readGpuMemory(registryID: dev.registryID)
+            info.nvrmRegistryID = memory.nvrmRegistryID
             info.bar1 = memory.bar1
             info.totalVramMB = memory.totalMB ?? 0
             info.hasUnifiedMemory = dev.hasUnifiedMemory
@@ -1313,6 +1319,8 @@ public enum SystemAccess {
         ]
 
         if let vtd {
+            lines.append("Selected GPU / NVRM registry match: \(gpu.nvrmRegistryID == nil ? "unavailable" : "verified")")
+            lines.append("DMA and counters are driver-wide. WindowServer records are process-wide.")
             lines.append(contentsOf: vtd.reportLines)
             lines.append("")
         }
@@ -1339,9 +1347,9 @@ public enum SystemAccess {
         lines.append(String(format: "NVRMFB VRAM Mapped: %.1f MiB / Budget %.1f MiB",
                             kernel.vramMappedMiB, kernel.vramBudgetMiB))
         let totals = interval?.totals ?? kernel.displayCounters
-        let waits = totals[.waits].map(String.init) ?? "unknown"
-        let timeouts = totals[.timeouts].map(String.init) ?? "unknown"
-        let maximum = kernel.measuredWaitMaxUs.map(String.init) ?? "unknown"
+        let waits = totals[.waits].map(String.init) ?? "unavailable"
+        let timeouts = totals[.timeouts].map(String.init) ?? "unavailable"
+        let maximum = kernel.measuredWaitMaxUs.map(String.init) ?? "unavailable"
         lines.append("NVAccel Surface GPU: waits=\(waits) timeouts=\(timeouts) max_us=\(maximum)")
         if let interval { lines.append(contentsOf: interval.reportLines) }
         for (index, mode) in displayModes.enumerated() {

@@ -6,21 +6,29 @@ import Foundation
 public struct NVKFenceDiagnostics: Equatable, Sendable {
     public static let key = "NVRM_EVENT_FENCE_SLEEP"
     static let marker = "NVK binary fence event wait armed"
+    static let reuseMarker = "NVK adjacent binary fence event count reused"
+    static let logPredicate = #"(eventMessage == "\#(marker)" OR eventMessage == "\#(reuseMarker)")"#
 
     public enum Condition: String, Sendable {
         case defaultOff, matched, serviceAbsent, otherProcess, eventWaitDisabled, optionNotDetected, unknown
     }
 
     public enum Activity: String, Sendable {
-        case called, noRecord, stale, otherProcess, unverified, unavailable
+        case called, reused, noRecord, stale, otherProcess, unverified, unavailable
     }
 
     public let value: String?
     public let condition: Condition
     public let activity: Activity
+    public let reuse: Activity
+    public let waitSupported: Bool?
+    public let reuseSupported: Bool?
 
-    init(driver: DriverSettings?, service: AppleVTDService, activity: Activity) {
+    init(driver: DriverSettings?, service: AppleVTDService, activity: Activity, reuse: Activity = .unverified) {
         self.activity = activity
+        self.reuse = reuse
+        waitSupported = driver?.nvkFenceSupported
+        reuseSupported = driver?.nvkReuseSupported
         value = driver?.conf.flatMap { ConfigEngine.confAssignment(from: $0, key: Self.key) }
         guard let conf = driver?.conf, let supported = driver?.nvkFenceSupported else {
             condition = .unknown
@@ -53,6 +61,7 @@ public struct NVKFenceDiagnostics: Equatable, Sendable {
         return [
             "NVK single binary graphics fence (current WindowServer):",
             "  \(Self.key)=\(setting) | condition=\(condition.rawValue)\(blocker) | eventMethod=\(activity.rawValue)",
+            "  waitCapability=\(waitSupported.map(String.init) ?? "unavailable") | reuseCapability=\(reuseSupported.map(String.init) ?? "unavailable") | eventCountReuse=\(reuse.rawValue)",
             "  The marker records a successful timed call. Blocking duration and performance are unmeasured."
         ]
     }
@@ -64,57 +73,66 @@ struct WindowServerSession: Equatable, Sendable {
     let started: Date
     let nvkImage: UUID?
 
-    func activity(in logs: VTDEvidenceReader.Logs, boot: UUID) -> NVKFenceDiagnostics.Activity {
-        guard let nvkImage else { return .unverified }
+    func activities(in logs: VTDEvidenceReader.Logs, boot: UUID) -> (wait: NVKFenceDiagnostics.Activity, reuse: NVKFenceDiagnostics.Activity) {
+        guard let nvkImage else { return (.unverified, .unverified) }
         let segments = [logs.driver, logs.serverLaunch, logs.recent]
         let decoder = JSONDecoder()
-        let clock = DateFormatter()
-        clock.locale = Locale(identifier: "en_US_POSIX")
-        clock.dateFormat = "yyyy-MM-dd HH:mm:ss.SSSSSSxx"
-        var stale = false
-        var otherProcess = false
-        var unverifiable = false
+        let clock = Self.logClock()
+        var verified: Set<String> = []
+        var stale: Set<String> = []
+        var otherProcess: Set<String> = []
+        var unverifiable: Set<String> = []
+        let markers = [NVKFenceDiagnostics.marker, NVKFenceDiagnostics.reuseMarker]
         for text in segments.compactMap({ $0 }) {
-            for line in text.split(separator: "\n") where line.contains(NVKFenceDiagnostics.marker) {
+            for line in text.split(separator: "\n") where line.contains("NVK ") {
                 guard let event = try? decoder.decode(VTDEvidence.Event.self, from: Data(line.utf8)) else {
-                    unverifiable = true
+                    for marker in markers where line.contains(marker) { unverifiable.insert(marker) }
                     continue
                 }
-                guard event.eventMessage == NVKFenceDiagnostics.marker else { continue }
-                guard event.bootUUID == boot else {
-                    stale = true
-                    continue
-                }
+                let marker = event.eventMessage
+                guard markers.contains(marker) else { continue }
                 // The unified log can cache an old filename such as signed.dylib.
                 // Validate the Mach-O identity instead of trusting senderImagePath.
-                guard event.senderImageUUID == nvkImage else {
-                    stale = true
+                guard event.bootUUID == boot, event.senderImageUUID == nvkImage else {
+                    stale.insert(marker)
                     continue
                 }
                 if let path = event.processImagePath, (path as NSString).lastPathComponent != "WindowServer" {
-                    otherProcess = true
+                    otherProcess.insert(marker)
                     continue
                 }
                 guard event.processID == pid else {
-                    if event.processImagePath == nil { unverifiable = true } else { stale = true }
+                    if event.processImagePath == nil { unverifiable.insert(marker) } else { stale.insert(marker) }
                     continue
                 }
                 guard let timestamp = event.timestamp, let time = clock.date(from: timestamp) else {
-                    unverifiable = true
+                    unverifiable.insert(marker)
                     continue
                 }
                 guard time >= started else {
-                    stale = true
+                    stale.insert(marker)
                     continue
                 }
-                return .called
+                verified.insert(marker)
             }
         }
-        if unverifiable { return .unverified }
-        if segments.contains(nil) { return .unavailable }
-        if stale { return .stale }
-        if otherProcess { return .otherProcess }
-        return .noRecord
+        func result(_ marker: String, success: NVKFenceDiagnostics.Activity) -> NVKFenceDiagnostics.Activity {
+            if verified.contains(marker) { return success }
+            if unverifiable.contains(marker) { return .unverified }
+            if segments.contains(nil) { return .unavailable }
+            if stale.contains(marker) { return .stale }
+            if otherProcess.contains(marker) { return .otherProcess }
+            return .noRecord
+        }
+        return (result(NVKFenceDiagnostics.marker, success: .called),
+                result(NVKFenceDiagnostics.reuseMarker, success: .reused))
+    }
+
+    static func logClock() -> DateFormatter {
+        let clock = DateFormatter()
+        clock.locale = Locale(identifier: "en_US_POSIX")
+        clock.dateFormat = "yyyy-MM-dd HH:mm:ss.SSSSSSxx"
+        return clock
     }
 
     static func current(pid: Int32? = nil) -> Self? {

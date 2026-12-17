@@ -158,6 +158,7 @@ public struct KernelTelemetry: Equatable, Sendable {
     public var capWiredPages: UInt64 = 0
     public var refusedWiredAllocs: UInt64 = 0
     public var displayCounters: [DisplayCounter: UInt64] = [:]
+    public var displayPolicy = DisplayPolicy()
     public var surfaceGpuTimeouts: UInt64 {
         get { displayCounters[.timeouts] ?? 0 }
         set { displayCounters[.timeouts] = newValue }
@@ -304,6 +305,8 @@ public struct Bar1Info: Equatable, Sendable {
 }
 
 public struct GpuHardwareInfo: Equatable, Sendable {
+    /// The selected Metal registry ID after checking its NVAccel/NVRM service and PCI parent.
+    public internal(set) var nvrmRegistryID: UInt64?
     public var name: String = "NVIDIA GPU"
     public var architecture: GpuArchitecture = .unknown
     /// Metal's recommendedMaxWorkingSetSize: a per-app budget, NOT the card's VRAM size.

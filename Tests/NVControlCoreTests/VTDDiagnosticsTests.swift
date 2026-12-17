@@ -21,7 +21,7 @@ final class VTDDiagnosticsTests: XCTestCase {
     }
 
     private func parse(_ lines: String...) -> VTDEvidence {
-        VTDEvidence.parse(lines.joined(separator: "\n"), boot: boot, nvrm: driver, metal: plugin)
+        VTDEvidence.parse(lines.joined(separator: "\n"), boot: boot, nvrm: driver, metal: plugin, windowServerPID: 21)
     }
 
     private func loaded(_ uuid: UUID, tag: UInt32 = 151) -> LoadedKextInfo {
@@ -117,6 +117,23 @@ final class VTDDiagnosticsTests: XCTestCase {
     }
 
     @MainActor
+    func testGPUSelectionInvalidatesEvidenceAndUnmatchedDevicesSkipQueries() async {
+        let queries = Queries()
+        let mapping = event(enabled)
+        let reader = VTDEvidenceReader { .init(driver: await queries.read(mapping), recent: "") }
+        let kexts = [loaded(driver)]
+        let missing = await reader.read(kexts: kexts, gpu: GpuHardwareInfo())
+        XCTAssertEqual(missing, VTDEvidence())
+        let skipped = await queries.calls
+        XCTAssertEqual(skipped, 0)
+        for registryID: UInt64 in [1, 1, 2] {
+            _ = await reader.read(boot: boot, kexts: kexts, metal: plugin, gpuRegistryID: registryID)
+        }
+        let count = await queries.calls
+        XCTAssertEqual(count, 2)
+    }
+
+    @MainActor
     func testManualRefreshReplacesCachedWindow() async {
         let queries = Queries()
         let rows = [
@@ -129,13 +146,14 @@ final class VTDDiagnosticsTests: XCTestCase {
             return .init(driver: mapping, recent: await queries.read(count == 0 ? "" : rows))
         }
         let kexts = [loaded(driver)]
-        let first = await reader.read(boot: boot, kexts: kexts, metal: plugin)
-        let again = await reader.read(boot: boot, kexts: kexts, metal: plugin)
+        let server = WindowServerSession(pid: 400, started: .distantPast, nvkImage: nil)
+        let first = await reader.read(boot: boot, kexts: kexts, metal: plugin, server: server)
+        let again = await reader.read(boot: boot, kexts: kexts, metal: plugin, server: server)
         XCTAssertEqual(first, again)
         XCTAssertTrue(first.observed.isEmpty)
         XCTAssertEqual(first.recentReadable, true)
         XCTAssertNotNil(first.sampledAt)
-        let refreshed = await reader.read(boot: boot, kexts: kexts, metal: plugin, force: true)
+        let refreshed = await reader.read(boot: boot, kexts: kexts, metal: plugin, server: server, force: true)
         XCTAssertEqual(refreshed.observed, [.p010, .followup])
         XCTAssertEqual(refreshed.dma, .enabled(system: true, device: false))
         let count = await queries.calls
@@ -147,13 +165,14 @@ final class VTDDiagnosticsTests: XCTestCase {
         let row = event("surface-in linear VRAM completed=1 bytes=33177600",
                         sender: plugin, process: "/System/WindowServer", pid: 22)
         let reader = VTDEvidenceReader { .init(driver: nil, recent: row) }
-        let evidence = await reader.read(boot: boot, kexts: [loaded(driver)], metal: plugin)
+        let server = WindowServerSession(pid: 22, started: .distantPast, nvkImage: nil)
+        let evidence = await reader.read(boot: boot, kexts: [loaded(driver)], metal: plugin, server: server)
         XCTAssertEqual(evidence.dma, .unreadable)
         XCTAssertEqual(evidence.observed, [.surface])
-        let installed = DriverSettings(conf: "", bootArgs: "", keys: Set(VTDPolicy.allCases.map(\.rawValue) + ["applevtd"]),
+        let installed = DriverSettings(conf: "", bootArgs: "", keys: Set(VTDPolicy.allCases.map(\.rawValue) + ["applevtd", "dual-pool-ring"]),
                                        gpu: GpuHardwareInfo())
         let state = VTDDiagnostics(service: .detected, evidence: evidence, driver: installed)
-        XCTAssertEqual(state.policies.map(\.activity), [.noRecord, .completed, .noRecord, .noRecord, .unknown])
+        XCTAssertEqual(state.policies.map(\.activity), [.noRecord, .completed, .noRecord, .noRecord, .noRecord, .noRecord, .unknown])
         let report = state.reportLines.joined(separator: "\n")
         XCTAssertTrue(report.contains("sample taken at"))
         XCTAssertTrue(report.contains("evidence=noRecord"))
@@ -167,7 +186,7 @@ final class VTDDiagnosticsTests: XCTestCase {
         let evidence = await reader.read(boot: boot, kexts: [loaded(driver)], metal: plugin)
         XCTAssertEqual(evidence.dma, .enabled(system: true, device: false))
         XCTAssertNil(evidence.sampledAt)
-        let currentDriver = DriverSettings(conf: "", bootArgs: "", keys: Set(VTDPolicy.allCases.map(\.rawValue) + ["applevtd"]),
+        let currentDriver = DriverSettings(conf: "", bootArgs: "", keys: Set(VTDPolicy.allCases.map(\.rawValue) + ["applevtd", "dual-pool-ring"]),
                                            gpu: GpuHardwareInfo())
         let state = VTDDiagnostics(service: .detected, evidence: evidence, driver: currentDriver)
         XCTAssertTrue(state.policies.allSatisfy { $0.activity == .unavailable })
@@ -178,31 +197,32 @@ final class VTDDiagnosticsTests: XCTestCase {
     func testPoliciesRequirePluginSupportAndIndependentExecutionEvidence() {
         let keys = VTDPolicy.allCases.map(\.rawValue)
         let conf = keys.map { "\($0)=applevtd" }.joined(separator: "\n")
-            + "\nNVMTL_WS_IDLE_SUBMIT=WindowServer\nNVMTL_WS_READY_SUBMIT=WindowServer"
-        let driver = DriverSettings(conf: conf, bootArgs: "", keys: Set(keys + ["applevtd"]), gpu: GpuHardwareInfo())
+            + "\nNVMTL_WS_IDLE_SUBMIT=WindowServer\nNVMTL_WS_READY_SUBMIT=WindowServer\nNVMTL_WS_INLINE_SCHEDULED=WindowServer"
+            + "\nNVMTL_P010_ACTIVE_SWEEP=1\nNVMTL_P010_MAPPING_PROFILE=dual-pool-ring"
+        let driver = DriverSettings(conf: conf, bootArgs: "", keys: Set(keys + ["applevtd", "dual-pool-ring"]), gpu: GpuHardwareInfo())
         let old = DriverSettings(conf: conf, bootArgs: "", keys: Set(keys), gpu: GpuHardwareInfo())
         func ws(_ text: String, sender: UUID? = nil) -> String {
-            event(text, sender: sender ?? plugin, process: "/Framework/WindowServer", pid: 27)
+            event(text, sender: sender ?? plugin, process: "/Framework/WindowServer", pid: 21)
         }
         let evidence = parse(ws("NVMTL submit ahead delayed assistance ready"),
                              ws("P010 linear VRAM queued=1 bytes=24883200", sender: UUID()),
                              ws("surface-in linear VRAM completed=2 bytes=33177600"))
         let current = VTDDiagnostics(service: .detected, evidence: evidence, driver: driver)
-        XCTAssertTrue(current.policies.allSatisfy { $0.value == "applevtd" && $0.condition == .match })
-        XCTAssertEqual(current.policies.map(\.activity), [.unknown, .completed, .ready, .unknown, .unknown])
+        XCTAssertTrue(current.policies.allSatisfy { $0.supported == true && $0.condition == .match })
+        XCTAssertEqual(current.policies.map(\.activity), [.unknown, .completed, .ready, .unknown, .unknown, .unknown, .unknown])
         let legacy = VTDDiagnostics(service: .detected, evidence: evidence, driver: old)
         XCTAssertTrue(legacy.policies.allSatisfy { $0.condition == .unknown && $0.activity == .unknown })
         let full = parse(ws("P010 linear VRAM queued=1 bytes=24883200"), ws("NVMTL submit ahead delayed passes=1"))
         let absent = VTDDiagnostics(service: .absent, evidence: full, driver: driver)
-        XCTAssertTrue(absent.policies.allSatisfy { $0.condition == .mismatch })
-        XCTAssertEqual(absent.policies.map(\.activity), [.queued, .unknown, .assisted, .unknown, .unknown])
+        XCTAssertTrue(absent.policies.allSatisfy { $0.condition == ($0.key == .sweep ? .match : .mismatch) })
+        XCTAssertEqual(absent.policies.map(\.activity), [.queued, .unknown, .assisted, .unknown, .unknown, .unknown, .unknown])
     }
 
     func testFollowupMatchesOnlyEligibleWindowServerConfiguration() throws {
         func policy(_ text: String?, service: AppleVTDService = .detected) throws -> VTDDiagnostics.Policy {
             let settings = DriverSettings(conf: text, bootArgs: "", keys: ["applevtd", VTDPolicy.followup.rawValue],
                                           gpu: GpuHardwareInfo())
-            let state = VTDDiagnostics(service: service, evidence: VTDEvidence(recentReadable: true), driver: settings)
+            let state = VTDDiagnostics(service: service, evidence: VTDEvidence(hasWindowServerPID: true, recentReadable: true), driver: settings)
             return try XCTUnwrap(state.policies.first { $0.key == .followup })
         }
         let eligible = try policy(followupConfig)
@@ -266,7 +286,7 @@ final class VTDDiagnosticsTests: XCTestCase {
         let legacy = "applevtd\0NVMTL_WS_AHEAD_THREAD\0NVMTL_WS_FOLLOWUP_SUBMIT_EXTRA\0"
         try Data(legacy.utf8).write(to: metal)
         try followupConfig.write(to: conf, atomically: true, encoding: .utf8)
-        let evidence = parse(event("NVMTL adjacent submit accepted=1024", sender: plugin, process: "/WindowServer", pid: 23))
+        let evidence = parse(event("NVMTL adjacent submit accepted=1024", sender: plugin, process: "/WindowServer", pid: 21))
         func snapshot() -> VTDDiagnostics {
             let settings = DriverSettings.inspect(gpu: GpuHardwareInfo(), bootArgs: "", root: root.path)
             return VTDDiagnostics(service: .detected, evidence: evidence, driver: settings)
@@ -382,8 +402,64 @@ final class VTDDiagnosticsTests: XCTestCase {
         XCTAssertEqual(calls, 2)
     }
 
+    func testPeerSurfaceAndSweepReportOnlyFileEligibility() throws {
+        let base = batchConfig + """
+
+        NVMTL_WS_PEER_SCHEDULED=applevtd
+        NVMTL_WS_INLINE_SCHEDULED=WindowServer
+        NVMTL_WS_AHEAD_THREAD=applevtd
+        NVMTL_SURFIN_LINEAR_VRAM=applevtd
+        NVMTL_P010_ACTIVE_SWEEP=1
+        NVMTL_P010_MAPPING_PROFILE=dual-pool-ring
+        """
+        func row(_ key: VTDPolicy, _ override: String = "") throws -> VTDDiagnostics.Policy {
+            let keys = Set(VTDPolicy.allCases.map(\.rawValue) + ["applevtd", "dual-pool-ring"])
+            let settings = DriverSettings(conf: base + "\n" + override, bootArgs: "", keys: keys, gpu: GpuHardwareInfo())
+            let state = VTDDiagnostics(service: .detected, evidence: VTDEvidence(), driver: settings)
+            return try XCTUnwrap(state.policies.first { $0.key == key })
+        }
+        for key in [VTDPolicy.peer, .surface, .sweep, .submit] {
+            XCTAssertEqual(try row(key).condition, .match)
+            XCTAssertEqual(try row(key).activity, .unknown)
+        }
+        for key in ["NVMTL_WS_IDLE_SUBMIT", "NVMTL_WS_READY_SUBMIT", "NVMTL_WS_READY_BATCH", "NVMTL_WS_INLINE_SCHEDULED"] {
+            XCTAssertEqual(try row(.peer, "\(key)=0").blockedBy, key)
+        }
+        XCTAssertEqual(try row(.peer, "NVMTL_WS_PEER_SCHEDULED=WindowServer").condition, .notRequested)
+        XCTAssertEqual(try row(.submit, "NVMTL_COMMIT_AHEAD=0").blockedBy, "NVMTL_COMMIT_AHEAD")
+        XCTAssertEqual(try row(.surface, "NVMTL_NO_BUFREUSE=0").blockedBy, "NVMTL_NO_BUFREUSE")
+        XCTAssertEqual(try row(.surface, "NVMTL_SURFIN_ORDERED=0").blockedBy, "NVMTL_SURFIN_ORDERED")
+        XCTAssertEqual(try row(.sweep, "NVMTL_P010_MAPPING_PROFILE=pool-ring").blockedBy, "NVMTL_P010_MAPPING_PROFILE")
+        XCTAssertEqual(try row(.sweep, "NVMTL_P010_ACTIVE_SWEEP=applevtd").condition, .notRequested)
+    }
+
+    func testWakeRequestCannotProveExecutionAndMetalUsesCurrentPID() {
+        func ws(_ message: String, pid: Int = 21) -> String {
+            event(message, sender: plugin, process: "/System/WindowServer", pid: pid)
+        }
+        let request = "event=ws_submit_route pid=21 cb=ab12 flags=3 pending=4 reservations=2 parts=1 assist=1"
+        let worker = "NVMTL submit ahead worker passes=1"
+        let wake = parse(ws(request), ws(worker, pid: 22))
+        XCTAssertTrue(wake.wakeRequested)
+        XCTAssertFalse(wake.observed.contains(.submit))
+        let driver = DriverSettings(conf: "NVMTL_WS_AHEAD_THREAD=applevtd", bootArgs: "",
+                                    keys: ["applevtd", VTDPolicy.submit.rawValue], gpu: GpuHardwareInfo())
+        let state = VTDDiagnostics(service: .detected, evidence: wake, driver: driver)
+        XCTAssertEqual(state.policies.first { $0.key == .submit }?.activity, .wakeRequested)
+        XCTAssertFalse(parse(ws(request.replacingOccurrences(of: "pid=21", with: "pid=19"))).wakeRequested)
+        XCTAssertTrue(parse(ws(worker)).observed.contains(.submit))
+        let records = parse(ws("surface-in linear VRAM alias completed=1 bytes=33177600"),
+                            ws("NVMTL: paired callback on order queue=256"))
+        XCTAssertEqual(records.observed, [.surface, .peer])
+        let stale = ws(worker).dropLast() + #","timestamp":"2027-01-15 07:59:59.000000+0000"}"#
+        let previous = VTDEvidence.parse(String(stale), boot: boot, nvrm: self.driver, metal: plugin,
+                                         windowServerPID: 21, serverStarted: Date(timeIntervalSince1970: 1_800_000_000))
+        XCTAssertTrue(previous.observed.isEmpty)
+    }
+
     func testEveryPresetPreservesReadOnlyVTDPolicies() throws {
-        let lines = VTDPolicy.allCases.map { "\($0.rawValue)=applevtd" }
+        let lines = VTDPolicy.allCases.map { "\($0.rawValue)=\($0 == .sweep ? "1" : "applevtd")" }
+            + ["NVMTL_P010_MAPPING_PROFILE=dual-pool-ring", "UNMANAGED_FUTURE_KEY=keep"]
         let overrides = lines.dropFirst().joined(separator: "\n")
         var text = "\(lines[0])\n\(DriverCatalog.blockStart)\n\(overrides)\n\(DriverCatalog.blockEnd)\n"
         for preset in DriverPresets.all(for: .ampere) {
@@ -411,6 +487,6 @@ final class VTDDiagnosticsTests: XCTestCase {
         sample.record([.waits: 4], at: 7, kexts: [loaded(driver, tag: 199)])
         XCTAssertTrue(sample.changes.isEmpty)
         XCTAssertTrue(sample.reportLines.contains { $0.contains("16.667 ms") })
-        XCTAssertTrue(sample.reportLines.contains { $0.contains("gpu_timeouts: total=unknown delta=unknown") })
+        XCTAssertTrue(sample.reportLines.contains { $0.contains("gpu_timeouts: total=unavailable delta=unavailable") })
     }
 }
