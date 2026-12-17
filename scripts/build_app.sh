@@ -4,7 +4,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIST="$ROOT/dist"
 APP="$DIST/NVControl.app"
-ICONSET="$DIST/AppIcon.iconset"
+SIGN_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/NVControl-build.XXXXXX")"
+trap 'rm -rf "$SIGN_ROOT"' EXIT
+SIGN_APP="$SIGN_ROOT/NVControl.app"
+ICONSET="$SIGN_ROOT/AppIcon.iconset"
+ICON_PNG="$SIGN_ROOT/icon_1024.png"
 ICON_SVG="$ROOT/assets/nvidia_eye.svg"
 
 cd "$ROOT"
@@ -19,8 +23,8 @@ if [ ! -x "$BIN" ]; then
 fi
 
 echo "[2/4] Rendering NVIDIA eye vector icon into AppIcon.icns..."
-rm -rf "$APP" "$ICONSET" "$DIST/icon_1024.png"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$ICONSET"
+rm -rf "$APP" "$SIGN_APP" "$ICONSET" "$ICON_PNG"
+mkdir -p "$SIGN_APP/Contents/MacOS" "$SIGN_APP/Contents/Resources" "$ICONSET"
 
 if [ ! -f "$ICON_SVG" ]; then
   echo "STOP: icon SVG missing at $ICON_SVG" >&2
@@ -28,7 +32,7 @@ if [ ! -f "$ICON_SVG" ]; then
 fi
 
 # Render official NVIDIA eye SVG path directly via pure CoreGraphics (zero XPC, exact W3C SVG math)
-swift - "$DIST/icon_1024.png" "$APP/Contents/Resources/MenuBarIcon@2x.png" <<'SWIFT'
+swift - "$ICON_PNG" "$SIGN_APP/Contents/Resources/MenuBarIcon@2x.png" <<'SWIFT'
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -319,7 +323,7 @@ CGImageDestinationAddImage(mbDest, mbImg, nil)
 guard CGImageDestinationFinalize(mbDest) else { exit(1) }
 SWIFT
 
-sips -z 18 18 "$APP/Contents/Resources/MenuBarIcon@2x.png" --out "$APP/Contents/Resources/MenuBarIcon.png" >/dev/null
+sips -z 18 18 "$SIGN_APP/Contents/Resources/MenuBarIcon@2x.png" --out "$SIGN_APP/Contents/Resources/MenuBarIcon.png" >/dev/null
 
 for pair in \
   "16:icon_16x16.png" \
@@ -335,10 +339,10 @@ for pair in \
 do
   sz="${pair%%:*}"
   name="${pair##*:}"
-  sips -z "$sz" "$sz" "$DIST/icon_1024.png" --out "$ICONSET/$name" >/dev/null
+  sips -z "$sz" "$sz" "$ICON_PNG" --out "$ICONSET/$name" >/dev/null
 done
 
-python3 - "$ICONSET" "$APP/Contents/Resources/AppIcon.icns" <<'PY'
+python3 - "$ICONSET" "$SIGN_APP/Contents/Resources/AppIcon.icns" <<'PY'
 import pathlib, struct, sys
 iconset = pathlib.Path(sys.argv[1])
 out_icns = pathlib.Path(sys.argv[2])
@@ -363,28 +367,23 @@ PY
 rm -rf "$ICONSET"
 
 echo "[3/4] Assembling NVControl.app bundle..."
-cp "$BIN" "$APP/Contents/MacOS/NVControl"
-chmod 755 "$APP/Contents/MacOS/NVControl"
-strip -x "$APP/Contents/MacOS/NVControl" 2>/dev/null || true
-SMI_SRC=""
-if [ -x "$ROOT/assets/helpers/nvmtl-smi" ]; then
-  SMI_SRC="$ROOT/assets/helpers/nvmtl-smi"
-elif [ -x "/usr/local/bin/nvmtl-smi" ]; then
-  SMI_SRC="/usr/local/bin/nvmtl-smi"
-fi
-if [ -n "$SMI_SRC" ]; then
-  mkdir -p "$APP/Contents/Helpers"
-  cp "$SMI_SRC" "$APP/Contents/Helpers/nvmtl-smi"
-  chmod 755 "$APP/Contents/Helpers/nvmtl-smi"
-fi
+cp "$BIN" "$SIGN_APP/Contents/MacOS/NVControl"
+chmod 755 "$SIGN_APP/Contents/MacOS/NVControl"
+strip -x "$SIGN_APP/Contents/MacOS/NVControl" 2>/dev/null || true
+SMI_SRC="$ROOT/assets/helpers/nvmtl-smi"
+mkdir -p "$SIGN_APP/Contents/Helpers" "$SIGN_APP/Contents/Resources/Licenses"
+install -m 755 "$SMI_SRC" "$SIGN_APP/Contents/Helpers/nvmtl-smi"
+ditto --norsrc --noextattr "$ROOT/assets/helpers/licenses" "$SIGN_APP/Contents/Resources/Licenses/nvmtl-smi"
+cp "$ROOT/LICENSE" "$SIGN_APP/Contents/Resources/Licenses/NVControl.txt"
+cp "$ROOT/CREDITS.md" "$SIGN_APP/Contents/Resources/Licenses/CREDITS.md"
 if [ -d "$ROOT/assets/models" ]; then
-  mkdir -p "$APP/Contents/Resources/Models"
-  cp "$ROOT/assets/models"/*.nvmesh.zlib "$APP/Contents/Resources/Models/" 2>/dev/null || true
-  cp "$ROOT/assets/models"/*.bin.zlib "$APP/Contents/Resources/Models/" 2>/dev/null || true
-  cp "$ROOT/assets/models"/*.jpg "$APP/Contents/Resources/Models/" 2>/dev/null || true
+  mkdir -p "$SIGN_APP/Contents/Resources/Models"
+  cp "$ROOT/assets/models"/*.nvmesh.zlib "$SIGN_APP/Contents/Resources/Models/" 2>/dev/null || true
+  cp "$ROOT/assets/models"/*.bin.zlib "$SIGN_APP/Contents/Resources/Models/" 2>/dev/null || true
+  cp "$ROOT/assets/models"/*.jpg "$SIGN_APP/Contents/Resources/Models/" 2>/dev/null || true
 fi
 
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+cat > "$SIGN_APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -422,9 +421,15 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 PLIST
 
 echo "[4/4] Signing NVControl.app..."
-if [ -x "$APP/Contents/Helpers/nvmtl-smi" ]; then
-  codesign --force --sign - --timestamp=none "$APP/Contents/Helpers/nvmtl-smi"
-fi
-codesign --force --deep --sign - --timestamp=none "$APP"
+xattr -cr "$SIGN_APP"
+# Preserve the helper signature shared with the driver release.
+codesign --verify --strict "$SIGN_APP/Contents/Helpers/nvmtl-smi"
+codesign --force --sign - --timestamp=none "$SIGN_APP"
+cmp "$SMI_SRC" "$SIGN_APP/Contents/Helpers/nvmtl-smi"
+codesign --verify --deep --strict "$SIGN_APP"
+rm -rf "$APP"
+mkdir -p "$DIST"
+ditto --norsrc --noextattr "$SIGN_APP" "$APP"
+xattr -cr "$APP" 2>/dev/null || true
 codesign --verify --deep --strict "$APP"
 echo "DONE: $APP"

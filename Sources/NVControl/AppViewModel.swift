@@ -181,6 +181,8 @@ final class AppViewModel {
 
     // Hardware & static snapshots
     var gpuInfo: GpuHardwareInfo = GpuHardwareInfo()
+    var menuSensors = MenuSensors()
+    private var requestedMenuPreset: String?
     var displays: [DisplayInfo] = []
     var loadedKexts: [LoadedKextInfo] = []
     var binaries: [DriverBinaryInfo] = []
@@ -351,6 +353,47 @@ final class AppViewModel {
             }
             return "GPU"
         }
+    }
+
+    /// The short-lived menu panel needs neither the system diagnostics nor the
+    /// main window's polling loops. SwiftUI cancels these tasks on dismissal.
+    func loadMenuPresets() async {
+        let snapshot = await DriverSettings.read(gpu: gpuInfo)
+        guard !Task.isCancelled else { return }
+        driver = snapshot
+        savedValues = snapshot.overrides
+    }
+
+    func pollMenuSensors() async {
+        var sampler = MenuSensorSampler(helper: SystemAccess.locateSmiBinary())
+        while !Task.isCancelled {
+            let readings = await sampler.sample(for: gpuInfo)
+            guard !Task.isCancelled else { return }
+            if menuSensors != readings { menuSensors = readings }
+            if smi != readings.sample { smi = readings.sample }
+            let current = SystemAccess.readKernelTelemetry()
+            if kernel != current { kernel = current }
+            do { try await Task.sleep(for: .seconds(pollMode.activeSysctlSeconds)) }
+            catch { break }
+        }
+    }
+
+    func requestMenuPreset(_ id: String) {
+        guard let preset = presets.prefix(3).first(where: { $0.id == id }) else { return }
+        if isReloading || driver == nil {
+            requestedMenuPreset = id
+            return
+        }
+        guard !showReviewSheet, !isInstallingUpdate, !hasPendingChanges, canSelect(preset) else {
+            showToast(isError: true) {
+                $0.t("Không thể chọn cấu hình nhanh. Hãy kiểm tra các thay đổi và trình điều khiển.",
+                     "Quick preset unavailable. Check pending changes and driver support.")
+            }
+            return
+        }
+        selectedTab = .dashboard
+        applyPreset(preset)
+        if hasPendingChanges { showReviewSheet = true }
     }
 
     func start() {
@@ -1001,7 +1044,15 @@ final class AppViewModel {
         reloadID += 1
         let request = reloadID
         isReloading = true
-        defer { if request == reloadID { isReloading = false } }
+        defer {
+            if request == reloadID {
+                isReloading = false
+                if let id = requestedMenuPreset {
+                    requestedMenuPreset = nil
+                    requestMenuPreset(id)
+                }
+            }
+        }
         if driver != nil {
             let currentGPU = SystemAccess.readGpuHardwareInfo()
             if currentGPU.nvrmRegistryID != gpuInfo.nvrmRegistryID {
