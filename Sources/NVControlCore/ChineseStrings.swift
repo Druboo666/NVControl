@@ -306,6 +306,7 @@ public enum ChineseStrings {
         "VRAM temperature": "显存温度",
         "Core temperature": "核心温度",
         "Not reported": "未上报",
+        "Core clock": "核心频率",
         "Memory clock": "显存频率",
         "Power limit": "功率上限",
         "Stopped": "停转",

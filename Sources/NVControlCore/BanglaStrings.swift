@@ -310,6 +310,7 @@ public enum BanglaStrings {
         "VRAM temperature": "VRAM তাপমাত্রা",
         "Core temperature": "কোর তাপমাত্রা",
         "Not reported": "তথ্য পাওয়া যায়নি",
+        "Core clock": "কোর ক্লক",
         "Memory clock": "মেমরি ক্লক",
         "Power limit": "পাওয়ার সীমা",
         "Stopped": "বন্ধ",

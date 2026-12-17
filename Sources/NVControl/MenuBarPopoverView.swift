@@ -37,8 +37,8 @@ struct MenuBarPopoverView: View {
                 StatusPill(text: viewModel.smi.pstate ?? "—", tone: .neutral)
                     .frame(minWidth: 38)
                 Button {
-                    let lines = [viewModel.gpuInfo.displayName,
-                                 "\(coreTitle)  \(temperatureText)", loadText, instantPower] + rows.map { "\($0.title)  \($0.value)" }
+                    let lines = [viewModel.gpuInfo.displayName, "\(coreTitle)  \(temperatureText)",
+                                 loadText, loadSubtitle, instantPower] + rows.map { "\($0.title)  \($0.value)" }
                     NSPasteboard.general.clearContents()
                     copied = NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
                 } label: {
@@ -76,13 +76,12 @@ struct MenuBarPopoverView: View {
                     title: l.t("Tải GPU", "GPU Load"),
                     valueText: viewModel.smi.gpuUtilPct.map { "\($0)" } ?? "—",
                     unitText: "%",
-                    subText: viewModel.smi.graphicsClockMHz.map { "\($0) MHz" }
-                        ?? viewModel.smi.memoryUtilPct.map { l.t("Bộ nhớ \($0)%", "Mem \($0)%") }
-                        ?? "—",
+                    subText: loadSubtitle,
                     progress: min(max(util / 100.0, 0), 1),
                     tint: Color.white.opacity(0.75),
                     size: 84
                 )
+                .minimumScaleFactor(0.8)
             }
             .padding(.vertical, 8)
             .background(NVTheme.surface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
@@ -226,6 +225,12 @@ struct MenuBarPopoverView: View {
     }
     private var powerText: String { viewModel.smi.powerW.map { String(format: "%.1f W", $0) } ?? "—" }
     private var loadText: String { viewModel.smi.gpuUtilPct.map { "GPU \($0)%" } ?? "GPU —" }
+    private var loadSubtitle: String {
+        if let mhz = viewModel.smi.graphicsClockMHz {
+            return l.t("Xung lõi", "Core clock") + "  \(mhz) MHz"
+        }
+        return viewModel.smi.memoryUtilPct.map { l.t("Bộ nhớ \($0)%", "Mem \($0)%") } ?? "—"
+    }
 
     private struct Row: Identifiable {
         let title: String
