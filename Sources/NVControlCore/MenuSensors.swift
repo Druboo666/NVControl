@@ -15,6 +15,7 @@ public struct MenuSensors: Equatable, Sendable, Codable {
     public var averagePowerW: Double?
     public var fans: [Fan] = []
     public var memoryTemperature: Int?
+    var registryMemoryTemperature: Bool = false
     public var usedMiB: Int?
     public var totalMiB: Int?
     public var generation: Int?
@@ -31,6 +32,11 @@ public struct MenuSensors: Equatable, Sendable, Codable {
               (0...18).contains(now.timeIntervalSince(timestamp)) else { return }
         let native = self
         self = recent
+        // Never resurrect a registry reading withdrawn by the driver.
+        if native.memoryTemperature != nil || recent.registryMemoryTemperature {
+            memoryTemperature = native.memoryTemperature
+            registryMemoryTemperature = native.registryMemoryTemperature
+        }
         usedMiB = native.usedMiB ?? usedMiB
         totalMiB = native.totalMiB ?? totalMiB
         generation = native.generation ?? generation
@@ -52,13 +58,27 @@ public struct MenuSensors: Equatable, Sendable, Codable {
     }
 
     mutating func readNative(statistics: [String: Any], accumulated: [String: Any]?, fanRPM: [String: Any]?,
-                             linkStatus: Int?, installedMiB: Int) {
+                             linkStatus: Int?, installedMiB: Int,
+                             acceleratorProperty: (String) -> Any? = { _ in nil }) {
         sample = TelemetryParsers.parseIOKitPerformanceStatistics(statistics)
         func integer(_ value: Any?) -> Int? {
             guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
                   let result = Int(exactly: n), result >= 0 else { return nil }
             return result
         }
+        func memoryCelsius(_ raw: Any?) -> Int? {
+            guard let n = raw as? NSNumber, !["f", "d"].contains(String(cString: n.objCType)),
+                  let value = integer(n), (1...125).contains(value) else { return nil }
+            return value
+        }
+        // Both keys describe the same sample. Prefer the atomic statistics
+        // dictionary; only consult the tagged fallback on this exact NVAccel.
+        memoryTemperature = memoryCelsius(statistics["GPU Memory Temperature(C)"])
+        if memoryTemperature == nil,
+           acceleratorProperty("NVRMVRAMTemperatureSource") as? String == "ga102-bar0-e2a8" {
+            memoryTemperature = memoryCelsius(acceleratorProperty("NVRMVRAMTemperatureC"))
+        }
+        registryMemoryTemperature = memoryTemperature != nil
         if let raw = linkStatus, let (gen, width) = Self.decodeLink(raw) {
             generation = gen
             lanes = width
@@ -204,7 +224,8 @@ extension SystemAccess {
                               accumulated: property(service, "PerformanceStatisticsAccum") as? [String: Any],
                               fanRPM: property(service, "NVRMFanRPM") as? [String: Any],
                               linkStatus: (property(pci, "IOPCIExpressLinkStatus") as? NSNumber)?.intValue,
-                              installedMiB: gpu.totalVramMB)
+                              installedMiB: gpu.totalVramMB,
+                              acceleratorProperty: { property(service, $0) })
         }
         guard found, count == 1, IOIteratorIsValid(iter) != 0 else { return (result, false) }
         var drivers: io_iterator_t = 0
