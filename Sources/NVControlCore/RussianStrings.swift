@@ -306,6 +306,7 @@ public enum RussianStrings {
         "VRAM temperature": "Температура VRAM",
         "Core temperature": "Температура ядра",
         "Not reported": "Нет данных",
+        "Core clock": "Частота ядра",
         "Memory clock": "Частота памяти",
         "Power limit": "Лимит мощности",
         "Stopped": "Остановлен",
