@@ -2,6 +2,70 @@ import XCTest
 @testable import NVControlCore
 
 final class MenuSensorTests: XCTestCase {
+    private func registrySample(_ stats: [String: Any], top: [String: Any] = [:]) -> MenuSensors {
+        var value = MenuSensors()
+        value.readNative(statistics: stats, accumulated: nil, fanRPM: nil, linkStatus: nil,
+                         installedMiB: 10240, acceleratorProperty: { top[$0] })
+        return value
+    }
+
+    func testMemoryTemperatureIsIndependentOfCoreAndControllerLoad() {
+        let gpu: [String: Any] = ["Temperature(C)": 51, "GPU Memory Utilization %": 74]
+        XCTAssertNil(registrySample(gpu).memoryTemperature)
+        for temperature in [1, 67, 125] {
+            var stats = gpu
+            stats["GPU Memory Temperature(C)"] = temperature
+            let sensors = registrySample(stats)
+            XCTAssertEqual(sensors.memoryTemperature, temperature)
+            XCTAssertEqual(sensors.sample.temperatureC, 51)
+            XCTAssertEqual(sensors.sample.memoryUtilPct, 74)
+        }
+    }
+
+    func testMemoryTemperatureRequiresValidReadingOrTaggedFallback() {
+        let source = "NVRMVRAMTemperatureSource"
+        let key = "NVRMVRAMTemperatureC"
+        let stats = "GPU Memory Temperature(C)"
+        let tag = "ga102-bar0-e2a8"
+        XCTAssertNil(registrySample([:], top: [key: 70]).memoryTemperature)
+        XCTAssertNil(registrySample([:], top: [key: 70, source: "unknown"]).memoryTemperature)
+        XCTAssertEqual(registrySample([stats: 0], top: [key: 70, source: tag]).memoryTemperature, 70)
+        for invalid in [0, -1, 126, 255, true, 42.0, 1.25, "68", NSNull()] as [Any] {
+            XCTAssertNil(registrySample([stats: invalid], top: [key: invalid, source: tag]).memoryTemperature)
+        }
+    }
+
+    func testValidRUSDHasPriorityAndInvalidRUSDLeavesRegistryReading() {
+        var history = MenuFanHistory()
+        var sensors = registrySample(["GPU Memory Temperature(C)": 66])
+        let header = "sensors_version 1\nnvaccel_registry_id 8\npci_registry_id 4\n"
+        for sample in ["", "vram_temperature_c 0", "vram_temperature_c nan", "vram_temperature_c 255"] {
+            XCTAssertTrue(sensors.acceptSensorReport(header + sample, accelerator: 8, pci: 4, history: &history))
+            XCTAssertEqual(sensors.memoryTemperature, 66)
+        }
+        sensors.supplement(singleGPU: true) { $0 == "kern.nvgpulive" ? 1 : 88 }
+        XCTAssertEqual(sensors.memoryTemperature, 66)
+        XCTAssertTrue(sensors.acceptSensorReport(header + "vram_temperature_c 73.7",
+                                                 accelerator: 8, pci: 4, history: &history))
+        XCTAssertEqual(sensors.memoryTemperature, 74)
+        XCTAssertFalse(sensors.registryMemoryTemperature)
+    }
+
+    func testWithdrawnRegistryTemperatureIsNotRestoredByPreview() throws {
+        var old = registrySample(["GPU Memory Temperature(C)": 76])
+        old.acceleratorID = 8
+        old.pciID = 4
+        old.sampledAt = Date()
+        let seed = try JSONDecoder().decode(MenuSensors.self, from: JSONEncoder().encode(old))
+        for value in [0, 63] {
+            var live = registrySample(["GPU Memory Temperature(C)": value])
+            live.acceleratorID = 8
+            live.pciID = 4
+            live.fillPreview(from: seed, now: Date())
+            XCTAssertEqual(live.memoryTemperature, value == 0 ? nil : value)
+        }
+    }
+
     func testPreviewUsesOnlyRecentReadingsFromTheSameDevice() throws {
         let now = Date()
         var source = MenuSensors()

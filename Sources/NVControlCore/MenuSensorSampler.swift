@@ -46,7 +46,10 @@ extension MenuSensors {
         let report = TelemetryParsers.parseSmiOutput(values.joined(separator: "\n"))
         sample = report.merged(withFallback: sample)
         if let n = number("temperature_c", 1...130) { sample.temperatureC = n }
-        if let n = number("vram_temperature_c", 1...130) { memoryTemperature = Int(n.rounded()) }
+        if let n = number("vram_temperature_c", 1...130) {
+            memoryTemperature = Int(n.rounded())
+            registryMemoryTemperature = false
+        }
         if let n = number("power_w", 0...2000) { sample.powerW = n }
         averagePowerW = number("average_power_w", 0...2000)
         if let n = number("clock_mhz_graphics", 1...20_000) { sample.graphicsClockMHz = Int(n.rounded()) }
