@@ -7,6 +7,7 @@ final class NVKFenceDiagnosticsTests: XCTestCase {
     private let nvrm = UUID()
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
     private let marker = "NVK binary fence event wait armed"
+    private let reuse = "NVK adjacent binary fence event count reused"
     private let key = "NVRM_EVENT_FENCE_SLEEP"
 
     private var server: WindowServerSession { WindowServerSession(pid: 42, started: start, nvkImage: image) }
@@ -65,6 +66,11 @@ final class NVKFenceDiagnosticsTests: XCTestCase {
         XCTAssertEqual(inspect().nvkFenceSupported, false)
         try Data("NVRM_EVENT_WAIT\0\(key)\0".utf8).write(to: nvk)
         XCTAssertEqual(inspect().nvkFenceSupported, true)
+        XCTAssertEqual(inspect().nvkReuseSupported, false)
+        try Data("\(key)\0\(NVKFenceDiagnostics.reuseMarker)\0".utf8).write(to: metal)
+        XCTAssertEqual(inspect().nvkReuseSupported, false)
+        try Data("\(key)\0\(NVKFenceDiagnostics.reuseMarker)\0".utf8).write(to: nvk)
+        XCTAssertEqual(inspect().nvkReuseSupported, true)
         XCTAssertFalse(DriverCatalog.all.contains { $0.key == key })
         let line = "\(key)=applevtd"
         var text = "\(DriverCatalog.blockStart)\n\(line)\n\(DriverCatalog.blockEnd)\n"
@@ -77,7 +83,7 @@ final class NVKFenceDiagnosticsTests: XCTestCase {
 
     func testCurrentBootProcessAndImageAreRequiredEvenWithCachedFilename() {
         func activity(_ lines: String) -> NVKFenceDiagnostics.Activity {
-            server.activity(in: .init(driver: lines, recent: ""), boot: boot)
+            server.activities(in: .init(driver: lines, recent: ""), boot: boot).wait
         }
         XCTAssertEqual(activity(event()), .called)
         XCTAssertEqual(activity(event(process: nil)), .called)
@@ -92,8 +98,26 @@ final class NVKFenceDiagnosticsTests: XCTestCase {
         XCTAssertEqual(activity(event().replacingOccurrences(of: "senderImageUUID", with: "missing")), .unverified)
         XCTAssertEqual(activity([event(pid: 41), event(), event(sender: UUID())].joined(separator: "\n")), .called)
         XCTAssertEqual(activity(""), .noRecord)
-        XCTAssertEqual(server.activity(in: .init(driver: nil, recent: ""), boot: boot), .unavailable)
-        XCTAssertEqual(server.activity(in: .init(driver: "", recent: nil, serverLaunch: event()), boot: boot), .called)
+        XCTAssertEqual(server.activities(in: .init(driver: nil, recent: ""), boot: boot).wait, .unavailable)
+        XCTAssertEqual(server.activities(in: .init(driver: "", recent: nil, serverLaunch: event()), boot: boot).wait, .called)
+    }
+
+    func testAdjacentCountReuseIsAnIndependentOneShotFromTheSameProcessAndImage() {
+        let wait = event()
+        let pair = server.activities(in: .init(driver: wait, recent: event(reuse)), boot: boot)
+        XCTAssertEqual(pair.wait, .called)
+        XCTAssertEqual(pair.reuse, .reused)
+        let reuseOnly = server.activities(in: .init(driver: event(reuse), recent: ""), boot: boot)
+        XCTAssertEqual(reuseOnly.wait, .noRecord)
+        XCTAssertEqual(reuseOnly.reuse, .reused)
+        for invalid in [event(reuse, sender: UUID()), event(reuse, pid: 41),
+                        event(reuse, session: UUID()), event(reuse, timestamp: "2027-01-15 07:59:59.000000+0000")] {
+            let records = server.activities(in: .init(driver: wait, recent: invalid), boot: boot)
+            XCTAssertEqual(records.wait, .called)
+            XCTAssertEqual(records.reuse, .stale)
+        }
+        XCTAssertEqual(server.activities(in: .init(driver: wait, recent: nil), boot: boot).reuse, .unavailable)
+        XCTAssertEqual(server.activities(in: .init(driver: wait, recent: event(reuse + " extra")), boot: boot).reuse, .noRecord)
     }
 
     private actor Samples {
@@ -106,7 +130,7 @@ final class NVKFenceDiagnosticsTests: XCTestCase {
 
     @MainActor
     func testOneShotEvidenceSurvivesRefreshButNotProcessImageOrBootChanges() async {
-        let first = event()
+        let first = event() + "\n" + event(reuse)
         let samples = Samples()
         let reader = VTDEvidenceReader { await samples.next(first: first) }
         let kexts = [LoadedKextInfo(bundleId: "com.nullmoth.NVRM", version: "3", uuid: nvrm.uuidString)]
@@ -116,9 +140,11 @@ final class NVKFenceDiagnosticsTests: XCTestCase {
         XCTAssertEqual(cached, original)
         let refreshed = await reader.read(boot: boot, kexts: kexts, metal: nil, server: server, force: true)
         XCTAssertEqual(refreshed.fence, .called)
+        XCTAssertEqual(refreshed.fenceReuse, .reused)
         let restarted = WindowServerSession(pid: server.pid, started: start.addingTimeInterval(50), nvkImage: image)
         let next = await reader.read(boot: boot, kexts: kexts, metal: nil, server: restarted)
         XCTAssertEqual(next.fence, .noRecord)
+        XCTAssertEqual(next.fenceReuse, .noRecord)
         let replaced = WindowServerSession(pid: restarted.pid, started: restarted.started, nvkImage: UUID())
         _ = await reader.read(boot: boot, kexts: kexts, metal: nil, server: replaced)
         _ = await reader.read(boot: UUID(), kexts: kexts, metal: nil, server: replaced)
@@ -129,13 +155,15 @@ final class NVKFenceDiagnosticsTests: XCTestCase {
     }
 
     func testReportSeparatesCallFromConfigurationAndTwoMinuteSample() {
-        let evidence = VTDEvidence(fence: .called, recentReadable: true)
+        let evidence = VTDEvidence(fence: .called, fenceReuse: .reused, recentReadable: true)
         let config = "\(key)=applevtd\nNVRM_EVENT_WAIT=0"
         let diagnostics = VTDDiagnostics(service: .detected, evidence: evidence, driver: settings(config))
         let report = SystemAccess.buildSanitizedDiagnosticsReport(
             gpu: GpuHardwareInfo(), smi: SmiSnapshot(), kernel: KernelTelemetry(),
             kexts: [], binaries: [], confText: config, bootArgs: "", vtd: diagnostics)
         XCTAssertTrue(report.contains("\(key)=applevtd | condition=eventWaitDisabled | blockedBy=NVRM_EVENT_WAIT | eventMethod=called"))
+        XCTAssertTrue(report.contains("eventCountReuse=reused"))
+        XCTAssertFalse(report.contains(reuse))
         XCTAssertFalse(report.contains("signed.dylib"))
         XCTAssertFalse(report.contains(marker))
         XCTAssertFalse(diagnostics.policies.contains { $0.key.rawValue == key })

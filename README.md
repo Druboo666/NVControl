@@ -37,6 +37,9 @@ Monitor temperature, power and GPU load while you work. Set a frame limit for on
 - 就绪批次 `NVMTL_WS_READY_BATCH=applevtd` 和相邻提交各自独立，共用 AppleVTD 与 WindowServer 的空闲、就绪提交条件。启用诊断采集后，驱动在首次接受及累计每 512 次时记录一次。界面显示采样时的进程累计次数和该条记录的批次深度（2 至 6）。
 - **NVK · 单个二值栅栏等待** 只读显示 `NVRM_EVENT_FENCE_SLEEP` 的文件值、WindowServer 运行条件和本进程记录。此项默认关闭，`applevtd` 要求检测到 AppleVTD 且进程为 WindowServer，也支持精确进程名。`NVRM_EVENT_WAIT=0` 会阻止调用。NVK 在图形队列上首次成功调用限时等待时记录一次。调用可能立即返回，性能影响需单独测量。
 - 展开 **GPU 等待与显示拷贝** 可比较累计值和最近区间的变化。过期和跳过可能重叠，视频丢帧数请以播放器为准。
+- **系统**页单独列出 NVK 限时等待调用和相邻栅栏的事件计数复用。两条记录都按启动会话、WindowServer 进程和 NVK 映像核验。日志缺失时，实际执行情况仍待确认。
+- WindowServer 策略按驱动支持、文件值、配置条件和运行记录分列。配对回调要求就绪批次和内联调度等条件，P010 主动清理仅适用于 `dual-pool-ring`。早唤醒请求和工作线程参与提交分开识别。
+- 拷贝重试和 VBL 相位按显示头 H0、H1 统计。H0 参考比较中的“额外判迟”表示通过参考相位多识别的迟到回调。显存预清零池另列命中与未命中。首次采样或策略变化后显示“待采样”，缺少读数时显示“不可用”。
 - 本地构建与发布：
 
 ```bash
@@ -174,6 +177,10 @@ The independent `NVMTL_WS_READY_BATCH=applevtd` policy shares the AppleVTD, idle
 **NVK · Single binary fence wait** shows the read-only `NVRM_EVENT_FENCE_SLEEP` setting, WindowServer eligibility and evidence for the current process. The default is off. The value `applevtd` selects WindowServer with AppleVTD present. An exact executable name selects that process directly. `NVRM_EVENT_WAIT=0` blocks the path. NVK logs its first successful timed event call per process on a graphics queue. The call may return immediately. NVControl checks startup and recent logs against the boot, process lifetime and NVK image UUID, then retains a verified call for that process. A missing record leaves execution unconfirmed.
 
 **GPU waits and display copies** shows totals, recent changes and active display modes. Wait thresholds overlap. An expired copy may also count as skipped. Use the player's own counters to assess video drops.
+
+NVK timed waits and adjacent fence event count reuse have separate markers. NVControl verifies each against the boot, WindowServer lifetime and NVK image. The Metal policy table separates capability, configuration, eligibility and observed activity. Peer scheduling requires ready batches and inline scheduling. The active P010 sweep requires `dual-pool-ring`. An early wake request leaves worker execution unconfirmed.
+
+Copy retries and VBL phase checks are grouped by display head. The H0 reference counter tracks additional late callbacks identified by the reference phase. The VRAM pre-zero pool has its own hit and miss counters. Changes need two samples under the same driver and policy. Missing readings appear as unavailable.
 
 - **Installation** lets you copy NVControl to `/Applications` if you opened it from another folder.
 - **Tuning profiles** let you export your settings to JSON. On import, NVControl checks values against the local driver and stages the changes for review. You can see which overrides a profile from another Mac would add or remove.

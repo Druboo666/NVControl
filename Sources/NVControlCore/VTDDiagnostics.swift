@@ -53,18 +53,33 @@ public enum VTDPolicy: String, CaseIterable, Sendable {
     case submit = "NVMTL_WS_AHEAD_THREAD"
     case followup = "NVMTL_WS_FOLLOWUP_SUBMIT"
     case readyBatch = "NVMTL_WS_READY_BATCH"
+    case peer = "NVMTL_WS_PEER_SCHEDULED"
+    case sweep = "NVMTL_P010_ACTIVE_SWEEP"
 
-    fileprivate var requiresReadySubmit: Bool { self == .followup || self == .readyBatch }
-
-    // Only file-level prerequisites are knowable here. The short handoff window,
-    // reservations and kernel writer marks are checked by WindowServer at submit time.
-    fileprivate static func readySubmitBlocker(in conf: String) -> String? {
+    // Only static prerequisites are knowable from the file. Queue ownership,
+    // buffer compatibility and callback ordering are checked at submission.
+    fileprivate func blocker(in conf: String) -> String? {
         func value(_ key: String) -> String? { ConfigEngine.confAssignment(from: conf, key: key) }
-        for key in ["NVMTL_WS_IDLE_SUBMIT", "NVMTL_WS_READY_SUBMIT"] where value(key) != "WindowServer" {
-            return key
+        switch self {
+        case .sweep:
+            return value("NVMTL_P010_MAPPING_PROFILE") == "dual-pool-ring" ? nil : "NVMTL_P010_MAPPING_PROFILE"
+        case .surface, .p010:
+            if value("NVMTL_NO_BUFREUSE") != nil { return "NVMTL_NO_BUFREUSE" }
+            if self == .surface, value("NVMTL_SURFIN_ORDERED")?.first == "0" { return "NVMTL_SURFIN_ORDERED" }
+            return nil
+        case .followup, .readyBatch, .peer:
+            for key in ["NVMTL_WS_IDLE_SUBMIT", "NVMTL_WS_READY_SUBMIT"] where value(key) != "WindowServer" {
+                return key
+            }
+            if self == .peer {
+                if value(Self.readyBatch.rawValue) != "applevtd" { return Self.readyBatch.rawValue }
+                if value("NVMTL_WS_INLINE_SCHEDULED") != "WindowServer" { return "NVMTL_WS_INLINE_SCHEDULED" }
+            }
+            // Even "0" and "trace-marks" select a non-default completion policy.
+            if value("NVMTL_WS_WAIT_COMPLETION") != nil { return "NVMTL_WS_WAIT_COMPLETION" }
+        case .submit:
+            break
         }
-        // Even "0" and "trace-marks" select a non-default completion policy.
-        if value("NVMTL_WS_WAIT_COMPLETION") != nil { return "NVMTL_WS_WAIT_COMPLETION" }
         for key in ["NVMTL_ASYNC_COMMIT", "NVMTL_COMMIT_AHEAD"] where value(key)?.first == "0" {
             return key
         }
@@ -72,7 +87,7 @@ public enum VTDPolicy: String, CaseIterable, Sendable {
             return "NVMTL_G79_OFF"
         }
         // One peer must be in flight and another submission must still fit.
-        if let limit = value("NVMTL_GSUB_INFLIGHT"), (limit as NSString).integerValue < 2 {
+        if self != .submit, let limit = value("NVMTL_GSUB_INFLIGHT"), (limit as NSString).integerValue < 2 {
             return "NVMTL_GSUB_INFLIGHT"
         }
         return nil
@@ -85,11 +100,13 @@ public struct VTDDiagnostics: Equatable, Sendable {
     }
 
     public enum Activity: String, Sendable {
-        case queued, completed, ready, assisted, accepted, batchAccepted, noRecord, unavailable, unknown
+        case queued, completed, ready, wakeRequested, assisted, accepted, batchAccepted, paired
+        case noRecord, unavailable, unknown
     }
 
     public struct Policy: Equatable, Sendable {
         public let key: VTDPolicy
+        public let supported: Bool?
         public let value: String?
         public let condition: Condition
         public let blockedBy: String?
@@ -107,31 +124,32 @@ public struct VTDDiagnostics: Equatable, Sendable {
     public init(service: AppleVTDService, evidence: VTDEvidence, driver: DriverSettings?) {
         self.service = service
         dma = evidence.dma
-        fence = NVKFenceDiagnostics(driver: driver, service: service, activity: evidence.fence)
+        fence = NVKFenceDiagnostics(driver: driver, service: service, activity: evidence.fence, reuse: evidence.fenceReuse)
         readyBatch = driver?.vtdPolicyKeys.contains(.readyBatch) == true ? evidence.readyBatch : nil
         sampledAt = evidence.sampledAt
         configReadable = driver?.conf != nil
         policies = VTDPolicy.allCases.map { key in
             let value = driver?.conf.flatMap { ConfigEngine.confAssignment(from: $0, key: key.rawValue) }
-            let recognized = driver?.vtdPolicyKeys.contains(key) == true
+            let supported = driver.flatMap { snapshot -> Bool? in
+                guard snapshot.metalInstalled || !snapshot.vtdPolicyKeys.isEmpty else { return nil }
+                return snapshot.vtdPolicyKeys.contains(key)
+            }
+            let recognized = supported == true
             let condition: Condition
             var blockedBy: String?
-            if !recognized && key.requiresReadySubmit && driver?.vtdPolicyKeys.isEmpty == false {
+            if supported == false {
                 condition = .optionNotDetected
             } else if !recognized || driver?.conf == nil {
                 condition = .unknown
-            } else if value != "applevtd" {
+            } else if value != (key == .sweep ? "1" : "applevtd") {
                 condition = .notRequested
+            } else if key != .sweep && service == .unreadable {
+                condition = .unknown
+            } else if key != .sweep && service == .absent {
+                condition = .mismatch
             } else {
-                switch service {
-                case .detected:
-                    if key.requiresReadySubmit, let conf = driver?.conf {
-                        blockedBy = VTDPolicy.readySubmitBlocker(in: conf)
-                    }
-                    condition = blockedBy == nil ? .match : .mismatch
-                case .absent: condition = .mismatch
-                case .unreadable: condition = .unknown
-                }
+                blockedBy = driver?.conf.flatMap { key.blocker(in: $0) }
+                condition = blockedBy == nil ? .match : .mismatch
             }
             let activity: Activity
             if recognized && evidence.observed.contains(key) {
@@ -141,17 +159,21 @@ public struct VTDDiagnostics: Equatable, Sendable {
                 case .submit: activity = .assisted
                 case .followup: activity = .accepted
                 case .readyBatch: activity = .batchAccepted
+                case .peer: activity = .paired
+                case .sweep: activity = .unknown
                 }
+            } else if recognized && key == .submit && evidence.wakeRequested {
+                activity = .wakeRequested
             } else if recognized && key == .submit && evidence.assistReady {
                 activity = .ready
             } else if recognized, let readable = evidence.recentReadable {
                 if !readable { activity = .unavailable }
-                else if key == .readyBatch && !evidence.hasWindowServerPID { activity = .unknown }
+                else if !evidence.hasWindowServerPID || key == .sweep { activity = .unknown }
                 else { activity = .noRecord }
             } else {
                 activity = .unknown
             }
-            return Policy(key: key, value: value, condition: condition, blockedBy: blockedBy, activity: activity)
+            return Policy(key: key, supported: supported, value: value, condition: condition, blockedBy: blockedBy, activity: activity)
         }
     }
 
@@ -164,10 +186,12 @@ public struct VTDDiagnostics: Equatable, Sendable {
         for policy in policies {
             let value = policy.value ?? (configReadable ? "unset" : "unreadable")
             let blocker = policy.blockedBy.map { " | blockedBy=\($0)" } ?? ""
-            var line = "  \(policy.key.rawValue)=\(value) | AppleVTD condition=\(policy.condition.rawValue)\(blocker) | evidence=\(policy.activity.rawValue)"
+            let label = policy.key == .sweep ? "profile" : "AppleVTD"
+            var line = "  \(policy.key.rawValue)=\(value) | \(label) condition=\(policy.condition.rawValue)\(blocker) | evidence=\(policy.activity.rawValue)"
             if policy.key == .readyBatch, let readyBatch {
                 line += " | processAccepted=\(readyBatch.accepted) | sampledDepth=\(readyBatch.depth)"
             }
+            line += " | capability=\(policy.supported.map(String.init) ?? "unavailable")"
             lines.append(line)
         }
         lines.append(contentsOf: fence.reportLines(configReadable: configReadable))
@@ -185,8 +209,10 @@ public struct VTDEvidence: Equatable, Sendable {
     var hasWindowServerPID = false
     public var dma: DMARemap = .unknown
     public var fence: NVKFenceDiagnostics.Activity = .unverified
+    public var fenceReuse: NVKFenceDiagnostics.Activity = .unverified
     public var observed: Set<VTDPolicy> = []
     public var assistReady = false
+    public var wakeRequested = false
     public var sampledAt: Date?
     public var recentReadable: Bool?
 
@@ -199,11 +225,13 @@ public struct VTDEvidence: Equatable, Sendable {
         let timestamp: String?
     }
 
-    static func parse(_ lines: String, boot: UUID, nvrm: UUID, metal: UUID?, windowServerPID: Int32? = nil) -> Self {
+    static func parse(_ lines: String, boot: UUID, nvrm: UUID, metal: UUID?,
+                      windowServerPID: Int32? = nil, serverStarted: Date? = nil) -> Self {
         var result = Self()
         result.hasWindowServerPID = (windowServerPID ?? 0) > 0
         var mapping: DMARemap?
         let decoder = JSONDecoder()
+        lazy var clock = WindowServerSession.logClock()
         for line in lines.split(separator: "\n") {
             guard let event = try? decoder.decode(Event.self, from: Data(line.utf8)),
                   event.bootUUID == boot else { continue }
@@ -211,16 +239,27 @@ public struct VTDEvidence: Equatable, Sendable {
             if event.processID == 0, event.senderImageUUID == nvrm, message.hasPrefix("NVRM-xnu: DMA remap ") {
                 let value = DMARemap.parse(message)
                 mapping = mapping == nil || mapping == value ? value : .conflicting
-            } else if event.processID > 0, event.senderImageUUID == metal,
+            } else if let windowServerPID, windowServerPID > 0, event.processID == windowServerPID,
+                      event.senderImageUUID == metal,
                       event.processImagePath?.hasSuffix("/WindowServer") == true {
+                if let serverStarted, let stamp = event.timestamp {
+                    guard let time = clock.date(from: stamp), time >= serverStarted else { continue }
+                }
                 if message.wholeMatch(of: /P010 linear VRAM queued=[1-9][0-9]* bytes=[1-9][0-9]*/) != nil {
                     result.observed.insert(.p010)
                 }
-                if message.wholeMatch(of: /surface-in linear VRAM completed=[1-9][0-9]* bytes=[1-9][0-9]*/) != nil {
+                if message.wholeMatch(of: /surface-in linear VRAM (?:alias )?completed=[1-9][0-9]* bytes=[1-9][0-9]*/) != nil {
                     result.observed.insert(.surface)
                 }
-                if message.wholeMatch(of: /NVMTL submit ahead delayed passes=[1-9][0-9]*/) != nil {
+                if message.wholeMatch(of: /NVMTL submit ahead (?:delayed|worker) passes=[1-9][0-9]*/) != nil {
                     result.observed.insert(.submit)
+                }
+                if let route = message.wholeMatch(of: /event=ws_submit_route pid=([0-9]+) cb=[0-9a-fA-F]+ flags=[0-9]+ pending=[0-9]+ reservations=[0-9]+ parts=[0-9]+ assist=1/),
+                   Int32(route.1) == windowServerPID {
+                    result.wakeRequested = true
+                }
+                if message.wholeMatch(of: /(?:NVMTL: )?paired callback on order queue=[1-9][0-9]*/) != nil {
+                    result.observed.insert(.peer)
                 }
                 if let match = message.wholeMatch(of: /NVMTL adjacent submit accepted=([1-9][0-9]*)/),
                    UInt64(match.1) != nil {
@@ -228,8 +267,7 @@ public struct VTDEvidence: Equatable, Sendable {
                 }
                 // The acceptance count is cumulative per process. Retain the depth
                 // paired with its latest sample even when records arrive out of order.
-                if let windowServerPID, event.processID == windowServerPID,
-                   let match = message.wholeMatch(of: /NVMTL ready batch accepted=([1-9][0-9]*) depth=([2-6])/),
+                if let match = message.wholeMatch(of: /NVMTL ready batch accepted=([1-9][0-9]*) depth=([2-6])/),
                    let count = UInt64(match.1), count == 1 || count.isMultiple(of: 512),
                    count > (result.readyBatch?.accepted ?? 0), let depth = Int(match.2) {
                     result.readyBatch = ReadyBatch(accepted: count, depth: depth)
@@ -248,6 +286,7 @@ public struct VTDEvidence: Equatable, Sendable {
 public actor VTDEvidenceReader {
     private struct Key: Equatable {
         let boot: UUID
+        let gpuRegistryID: UInt64?
         let driver: LoadedKextInfo
         let metal: UUID?
         let server: WindowServerSession?
@@ -277,7 +316,7 @@ public actor VTDEvidenceReader {
         guard sysctlbyname("kern.boottime", &boot, &length, nil, 0) == 0, boot.tv_sec > 0 else { return (nil, nil) }
         let start = Date(timeIntervalSince1970: Double(boot.tv_sec))
         let kernel = #"process == "kernel" AND eventMessage BEGINSWITH "NVRM-xnu: DMA remap ""#
-        let marker = #"eventMessage == "\#(NVKFenceDiagnostics.marker)""#
+        let marker = NVKFenceDiagnostics.logPredicate
         let predicate = server == nil ? kernel : "(\(kernel)) OR \(marker)"
         async let driver = startupLog(from: start, predicate: predicate)
         // A restarted WindowServer may have missed the boot window entirely.
@@ -304,11 +343,16 @@ public actor VTDEvidenceReader {
             (process == "WindowServer" AND sender == "NVMTLDriver" AND
             (eventMessage BEGINSWITH "P010 linear VRAM queued=" OR
              eventMessage BEGINSWITH "surface-in linear VRAM completed=" OR
+             eventMessage BEGINSWITH "surface-in linear VRAM alias completed=" OR
              eventMessage BEGINSWITH "NVMTL submit ahead delayed " OR
+             eventMessage BEGINSWITH "NVMTL submit ahead worker passes=" OR
+             (eventMessage BEGINSWITH "event=ws_submit_route " AND eventMessage ENDSWITH " assist=1") OR
+             eventMessage BEGINSWITH "NVMTL: paired callback on order queue=" OR
+             eventMessage BEGINSWITH "paired callback on order queue=" OR
              eventMessage BEGINSWITH "NVMTL adjacent submit accepted=" OR
              eventMessage BEGINSWITH "NVMTL ready batch accepted="))
             """
-        if server != nil { compositor += #" OR eventMessage == "\#(NVKFenceDiagnostics.marker)""# }
+        if server != nil { compositor += " OR " + NVKFenceDiagnostics.logPredicate }
         async let startup = startupLogs(server: server)
         let events = await SystemAccess.runProcess(executable: "/usr/bin/log",
             arguments: ["show", "--style", "ndjson", "--predicate", compositor, "--last", "2m"], timeoutSeconds: 6)
@@ -324,26 +368,30 @@ public actor VTDEvidenceReader {
         return UUID(uuidString: String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self))
     }
 
-    public func read(kexts: [LoadedKextInfo], force: Bool = false) async -> VTDEvidence {
+    public func read(kexts: [LoadedKextInfo], gpu: GpuHardwareInfo? = nil, force: Bool = false) async -> VTDEvidence {
+        if let gpu, gpu.nvrmRegistryID == nil { return VTDEvidence() }
         let path = URL(fileURLWithPath: DriverSettings.metal)
         let metal = (try? S3KextInstaller.readMachOUUID(at: path)).flatMap(UUID.init(uuidString:))
         let server = WindowServerSession.current()
-        var result = await read(boot: Self.bootSession(), kexts: kexts, metal: metal, server: server, force: force)
+        var result = await read(boot: Self.bootSession(), kexts: kexts, metal: metal, server: server,
+                                gpuRegistryID: gpu?.nvrmRegistryID, force: force)
         // Recheck only this PID after the asynchronous log read.
-        if let server, result.fence == .called || result.readyBatch != nil {
+        if let server {
             let current = WindowServerSession.current(pid: server.pid)
-            if server != current { result.fence = .unverified }
-            if server.started != current?.started {
-                result.readyBatch = nil
-                result.observed.remove(.readyBatch)
-                result.hasWindowServerPID = false
+            if server != current {
+                result.fence = .unverified
+                result.fenceReuse = .unverified
+            }
+            let currentMetal = (try? S3KextInstaller.readMachOUUID(at: path)).flatMap(UUID.init(uuidString:))
+            if server.started != current?.started || currentMetal != metal {
+                result = VTDEvidence(dma: result.dma, fence: result.fence, fenceReuse: result.fenceReuse)
             }
         }
         return result
     }
 
     func read(boot: UUID?, kexts: [LoadedKextInfo], metal: UUID?, server: WindowServerSession? = nil,
-              force: Bool = false) async -> VTDEvidence {
+              gpuRegistryID: UInt64? = nil, force: Bool = false) async -> VTDEvidence {
         let matches = kexts.filter { $0.bundleId == "com.nullmoth.NVRM" }
         guard let boot, matches.count == 1, let driver = matches.first,
               let nvrm = UUID(uuidString: driver.uuid) else {
@@ -351,7 +399,7 @@ public actor VTDEvidenceReader {
             pending = nil
             return VTDEvidence()
         }
-        let key = Key(boot: boot, driver: driver, metal: metal, server: server)
+        let key = Key(boot: boot, gpuRegistryID: gpuRegistryID, driver: driver, metal: metal, server: server)
         if let pending, pending.key == key { return await pending.task.value }
         if !force, let cached, cached.key == key,
            cached.started.duration(to: .now) < .seconds(120) {
@@ -360,23 +408,28 @@ public actor VTDEvidenceReader {
         let started = ContinuousClock.now
         let id = UUID()
         let alreadyCalled = cached?.key == key && cached?.evidence.fence == .called
+        let alreadyReused = cached?.key == key && cached?.evidence.fenceReuse == .reused
         let task = Task(priority: .utility) { [query] in
             let sampledAt = Date.now
-            let logs = await query(alreadyCalled || server?.nvkImage == nil ? nil : server)
+            let needFenceLogs = server?.nvkImage != nil && !(alreadyCalled && alreadyReused)
+            let logs = await query(needFenceLogs ? server : nil)
             var evidence = VTDEvidence.parse(logs.driver ?? "", boot: boot, nvrm: nvrm, metal: nil)
             if logs.driver == nil { evidence.dma = .unreadable }
             if let server {
-                evidence.fence = alreadyCalled ? .called : server.activity(in: logs, boot: boot)
+                let records = server.activities(in: logs, boot: boot)
+                evidence.fence = alreadyCalled ? .called : records.wait
+                evidence.fenceReuse = alreadyReused ? .reused : records.reuse
             }
             if let metal {
                 evidence.recentReadable = logs.recent != nil
                 if let recent = logs.recent {
                     let activity = VTDEvidence.parse(recent, boot: boot, nvrm: nvrm, metal: metal,
-                                                     windowServerPID: server?.pid)
+                                                     windowServerPID: server?.pid, serverStarted: server?.started)
                     evidence.observed = activity.observed
                     evidence.readyBatch = activity.readyBatch
                     evidence.hasWindowServerPID = activity.hasWindowServerPID
                     evidence.assistReady = activity.assistReady
+                    evidence.wakeRequested = activity.wakeRequested
                     evidence.sampledAt = sampledAt
                 }
             }
