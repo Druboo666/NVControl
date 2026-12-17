@@ -308,6 +308,8 @@ public enum BanglaStrings {
         "Copy readings": "রিডিং কপি করুন",
         "VRAM in use": "ব্যবহৃত VRAM",
         "VRAM temperature": "VRAM তাপমাত্রা",
+        "Core temperature": "কোর তাপমাত্রা",
+        "Not reported": "তথ্য পাওয়া যায়নি",
         "Memory clock": "মেমরি ক্লক",
         "Power limit": "পাওয়ার সীমা",
         "Stopped": "বন্ধ",
