@@ -569,21 +569,29 @@ private struct DashboardHeroSummaryLine: View {
                             "Metal = recommendedMaxWorkingSetSize: the memory Metal recommends one app stay within, not the card's total VRAM")
         let barHelp = bar.maximumLabel.map { l.t("BAR1 tối đa \($0)", "Maximum BAR1 window \($0)") }
 
-        Group {
-            if summary.isEmpty {
+        let showMapping = viewModel.gpuInfo.nvrmRegistryID != nil || !summary.isEmpty
+            || bar.addressLabel != nil || bar.above4G != nil
+        VStack(alignment: .leading, spacing: 3) {
+            if !details.isEmpty {
                 Text(details)
-            } else if details.isEmpty {
-                barText
-            } else {
+            }
+            if showMapping {
+                let mapping = Text(l.bar1Mapping(bar)).monospacedDigit()
                 ViewThatFits(in: .horizontal) {
-                    Text("\(details)  ·  \(barText)").fixedSize()
-                    Text("\(details)\n\(barText)").fixedSize(horizontal: false, vertical: true)
+                    if !summary.isEmpty {
+                        Text("\(barText)  ·  \(mapping)").fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        if !summary.isEmpty { barText }
+                        mapping
+                    }
                 }
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .font(.system(size: 11.5))
         .foregroundStyle(NVTheme.textSecondary)
-        .help([metalHelp, barHelp].compactMap { $0 }.joined(separator: "\n"))
+        .help([metalHelp, barHelp, showMapping ? l.bar1MappingHelp : nil].compactMap { $0 }.joined(separator: "\n"))
     }
 }
 
