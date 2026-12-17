@@ -1,0 +1,155 @@
+import XCTest
+@testable import NVControlCore
+
+final class MenuSensorTests: XCTestCase {
+    func testPreviewUsesOnlyRecentReadingsFromTheSameDevice() throws {
+        let now = Date()
+        var source = MenuSensors()
+        source.sampledAt = now
+        source.sample.powerW = 118
+        source.sample.gpuUtilPct = 42
+        source.usedMiB = 1700
+        source.acceleratorID = 123
+        source.pciID = 456
+        let data = try JSONEncoder().encode(source)
+        let recent = try JSONDecoder().decode(MenuSensors.self, from: data)
+        var live = MenuSensors()
+        live.acceleratorID = 123
+        live.pciID = 111
+        live.fillPreview(from: recent, now: now)
+        XCTAssertNil(live.sample.powerW)
+        live.pciID = 456
+        live.sample.gpuUtilPct = 0
+        live.usedMiB = 0
+        live.fillPreview(from: recent, now: now.addingTimeInterval(30))
+        XCTAssertNil(live.sample.powerW)
+        live.fillPreview(from: recent, now: now.addingTimeInterval(3))
+        XCTAssertEqual(live.sample.powerW, 118)
+        XCTAssertEqual(live.sample.gpuUtilPct, 0)
+        XCTAssertEqual(live.usedMiB, 0)
+    }
+
+    func testHelperRejectsUnversionedDuplicatedOrMismatchedSamples() {
+        let header = "sensors_version 1\nnvaccel_registry_id 4294969247\npci_registry_id 4294968369\n"
+        var history = MenuFanHistory()
+        var s = MenuSensors()
+        for output in ["temperature_c 72", header + "sensors_version 1",
+                       header.replacingOccurrences(of: "4294969247", with: "0"),
+                       header.replacingOccurrences(of: "4294968369", with: "4294968370")] {
+            XCTAssertFalse(s.acceptSensorReport(output, accelerator: 4294969247, pci: 4294968369, history: &history))
+            XCTAssertEqual(s, MenuSensors())
+        }
+        let output = header + """
+        nvrm_gpu_id 256
+        temperature_c 55.50
+        vram_temperature_c 70.00
+        power_w 80.023
+        average_power_w 77.001
+        power_limit_w requested 375.0 enforced 370.0
+        util_gpu_pct 14
+        pstate P1
+        clock_mhz_memory 9301.000
+        clock_mhz_graphics inf
+        fan_sample 6
+        fan_slot_0_raw_rpm 0
+        fan_slot_2_raw_rpm 875
+        """
+        XCTAssertTrue(s.acceptSensorReport(output, accelerator: 4294969247, pci: 4294968369, history: &history))
+        XCTAssertEqual(s.memoryTemperature, 70)
+        XCTAssertEqual(s.averagePowerW, 77.001)
+        XCTAssertEqual(s.sample.powerW, 80.023)
+        XCTAssertEqual(s.sample.powerLimitEnforcedW, 370)
+        XCTAssertEqual(s.sample.pstate, "P1")
+        XCTAssertNil(s.sample.graphicsClockMHz)
+        XCTAssertEqual(s.sample.memoryClockMHz, 9301)
+        XCTAssertEqual(s.fans.map(\.id), [2])
+    }
+
+    func testOnlyAFreshZeroOnAnObservedControllerCanIndicateAStop() {
+        var history = MenuFanHistory()
+        XCTAssertTrue(history.readings(device: 1, token: 2, slots: [0: 0]).isEmpty)
+        XCTAssertEqual(history.readings(device: 1, token: 4, slots: [1: 901]).first?.rpm, 901)
+        XCTAssertTrue(history.readings(device: 1, token: 4, slots: [1: 0]).isEmpty)
+        XCTAssertTrue(history.readings(device: 1, token: 6, slots: [:]).isEmpty)
+        XCTAssertEqual(history.readings(device: 1, token: 8, slots: [1: 0]).first?.rpm, 0)
+        XCTAssertTrue(history.readings(device: 2, token: 10, slots: [1: 0]).isEmpty)
+    }
+
+    func testCurrentPCIeLinkOnlyUsesSpeedAndNegotiatedWidth() {
+        let link = MenuSensors.decodeLink(61700)
+        XCTAssertEqual(link?.0, 4)
+        XCTAssertEqual(link?.1, 16)
+        for invalid in [0, 0xffff, 4, 0x100, 0x134, 0x107] {
+            XCTAssertNil(MenuSensors.decodeLink(invalid))
+        }
+    }
+
+    func testAcceleratorMemoryAndSparseFanControllers() {
+        var s = MenuSensors()
+        s.readNative(statistics: ["GPU Memory Utilization %": 73, "Device Utilization %": 0],
+                     accumulated: ["inUseVidMemoryBytes": 1637744640],
+                     fanRPM: ["0": 0, "2": 911, "3": -1, "01": 1000, "4": false, "16": 1120],
+                     linkStatus: 61700, installedMiB: 10240)
+        XCTAssertEqual(s.link, "Gen4 ×16")
+        XCTAssertEqual(s.sample.gpuUtilPct, 0)
+        XCTAssertEqual(s.usedMiB, 1561)
+        XCTAssertEqual(s.totalMiB, 10240)
+        XCTAssertEqual(s.fanReadings.map(\.id), [0,2])
+        XCTAssertEqual(s.fanReadings.map(\.rpm), [0,911])
+    }
+
+    func testDoNotUseGlobalPluginOnMultipleCardsOrWhenStale() {
+        var s = MenuSensors()
+        s.supplement(singleGPU: false) { _ in XCTFail("No global lookup"); return 1 }
+        s.supplement(singleGPU: true) { $0 == "kern.nvgpulive" ? 0 : 100 }
+        XCTAssertEqual(s, MenuSensors())
+        s.supplement(singleGPU: true) { _ in nil }
+        XCTAssertEqual(s, MenuSensors())
+    }
+
+    func testLiveSMCSupplementsWithoutReplacingNativeReadings() {
+        var s = MenuSensors()
+        s.sample.powerW = 76
+        s.sample.graphicsClockMHz = 1910
+        let values = ["kern.nvgpulive":1, "kern.nvgpuvramtemp":72, "kern.nvgpuinstpower":90000,
+                      "kern.nvggpcclk":1500, "kern.nvgdramclk":9501, "kern.nvgpufancount":3,
+                      "kern.nvgpufan0":0, "kern.nvgpufan2":1150, "kern.nvgutil":4578,
+                      "kern.nvgvramused":4096, "kern.nvgvramtotal":8192]
+        s.supplement(singleGPU: true) { values[$0] }
+        XCTAssertTrue(s.usesSMC)
+        XCTAssertEqual(s.sample.powerW, 76)
+        XCTAssertEqual(s.sample.graphicsClockMHz, 1910)
+        XCTAssertEqual(s.sample.memoryClockMHz, 9501)
+        XCTAssertEqual(s.sample.gpuUtilPct,45)
+        XCTAssertEqual(s.memoryTemperature,72)
+        XCTAssertEqual(s.usedMiB,4096)
+        XCTAssertEqual(s.fanReadings.map(\.rpm),[0,1150])
+        XCTAssertEqual(s.fanReadings.map(\.id),[0,2])
+    }
+
+    func testMemoryBusyAndBARBudgetAreNotActiveVRAM() {
+        var s = MenuSensors()
+        s.readNative(statistics: ["GPU Memory Utilization %": 45, "vramBudgetBytes": 256 << 20],
+                     accumulated: ["inUseVidMemoryBytes": 16384 << 20], fanRPM: nil,
+                     linkStatus: nil, installedMiB: 8192)
+        XCTAssertNil(s.usedMiB)
+        let values = ["kern.nvgpulive":1, "kern.nvgpuvramtemp":0, "kern.nvgpufancount":-1,
+                      "kern.nvgpufan0":450, "kern.nvgpuinstpower":95001,
+                      "kern.nvgvramused":16384, "kern.nvgvramtotal":4096]
+        s.supplement(singleGPU: true) { values[$0] }
+        XCTAssertNil(s.usedMiB)
+        XCTAssertNil(s.memoryTemperature)
+        XCTAssertTrue(s.fanReadings.isEmpty)
+        XCTAssertEqual(s.sample.powerW,95.001)
+    }
+
+    func testZeroAndMissingValuesStayDistinct() {
+        var s = MenuSensors()
+        s.readNative(statistics: [:], accumulated: ["inUseVidMemoryBytes": 0], fanRPM: nil,
+                     linkStatus: nil, installedMiB: 4096)
+        XCTAssertEqual(s.usedMiB, 0)
+        XCTAssertTrue(s.fanReadings.isEmpty)
+        s.sample.fanRPM = 0
+        XCTAssertEqual(s.fanReadings.first?.rpm, 0)
+    }
+}

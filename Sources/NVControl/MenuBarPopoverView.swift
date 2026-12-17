@@ -4,13 +4,14 @@ import SwiftUI
 
 struct MenuBarPopoverView: View {
     @Bindable var viewModel: AppViewModel
-    let onOpenMain: () -> Void
-    let onQuit: () -> Void
+    let onAction: (String) -> Void
+    private let gameModeActive = FileManager.default.fileExists(atPath: NullMothGameModeStatus.activeMarkerPath)
+    @State private var copied = false
 
     private var l: L10n { viewModel.l10n }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 10) {
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable()
@@ -19,17 +20,38 @@ struct MenuBarPopoverView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(viewModel.gpuInfo.shortDisplayName)
+                    Text(viewModel.gpuInfo.displayName)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(NVTheme.textPrimary)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(viewModel.gpuInfo.displayName)
                     Text(l.archLabel(viewModel.gpuInfo.architecture))
                         .font(.system(size: 10.5))
                         .foregroundStyle(NVTheme.textSecondary)
                 }
                 Spacer()
-                if let ps = viewModel.smi.pstate {
-                    StatusPill(text: ps, tone: .neutral)
+                if gameModeActive {
+                    Image(systemName: "gamecontroller.fill").foregroundStyle(NVTheme.accent)
+                        .help(l.t("NullMoth Game Mode: Đang hoạt động", "NullMoth Game Mode: Active"))
+                }
+                StatusPill(text: viewModel.smi.pstate ?? "—", tone: .neutral)
+                    .frame(minWidth: 38)
+                Button {
+                    let lines = [viewModel.gpuInfo.displayName,
+                                 temperatureText, loadText, powerText] + rows.map { "\($0.title)  \($0.value)" }
+                    NSPasteboard.general.clearContents()
+                    copied = NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
+                } label: {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc").frame(width: 22, height: 24)
+                }
+                .help(l.t("Sao chép số đo", "Copy readings"))
+                .accessibilityLabel(l.t("Sao chép số đo", "Copy readings"))
+                .buttonStyle(.plain)
+                .foregroundStyle(copied ? NVTheme.accent : NVTheme.textSecondary)
+                .task(id: copied) {
+                    guard copied else { return }
+                    try? await Task.sleep(for: .seconds(1.5))
+                    copied = false
                 }
             }
 
@@ -38,8 +60,8 @@ struct MenuBarPopoverView: View {
                 let tempTint: Color = temp >= 88 ? NVTheme.danger : (temp >= 78 ? NVTheme.warning : NVTheme.accent)
                 RadialGaugeView(
                     title: l.t("Nhiệt độ", "Temp"),
-                    valueText: viewModel.smi.temperatureC.map { String(format: "%.0f°", $0) } ?? "—",
-                    unitText: "°C",
+                    valueText: viewModel.smi.temperatureC.map { degrees($0) + "°" } ?? "—",
+                    unitText: temperatureUnit.symbol,
                     subText: viewModel.smi.powerW.map { String(format: "%.1f W", $0) }
                         ?? (viewModel.smi.source == .iokit ? "IOKit" : "—"),
                     progress: min(max((temp - 20) / 75.0, 0), 1),
@@ -67,6 +89,24 @@ struct MenuBarPopoverView: View {
             .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(NVTheme.hairline, lineWidth: 1))
 
             VStack(spacing: 8) {
+                ForEach(rows) { row in
+                    HStack(spacing: 8) {
+                        Image(systemName: row.symbol)
+                            .foregroundStyle(NVTheme.textTertiary)
+                            .frame(width: 14)
+                            .accessibilityHidden(true)
+                        Text(row.title).foregroundStyle(NVTheme.textSecondary)
+                        Spacer(minLength: 0)
+                        Text(row.value)
+                            .fontWeight(.medium)
+                            .monospacedDigit()
+                            .multilineTextAlignment(.trailing)
+                            .foregroundStyle(row.tint)
+                    }
+                    .font(.system(size: 11))
+                    .accessibilityElement(children: .combine)
+                }
+                if !rows.isEmpty { Rectangle().fill(NVTheme.hairline).frame(height: 1) }
                 let wiredCap = viewModel.kernel.capWiredMiB
                 let wired = viewModel.kernel.wiredMiB
                 let hasLimit = wiredCap > 0 && viewModel.kernel.hasWiredReading
@@ -100,8 +140,7 @@ struct MenuBarPopoverView: View {
                     ForEach(viewModel.presets.prefix(3)) { preset in
                         let active = viewModel.matchesPreset(preset)
                         Button {
-                            viewModel.applyPreset(preset)
-                            onOpenMain()
+                            onAction(preset.id)
                         } label: {
                             Text(shortPresetLabel(preset))
                                 .font(.system(size: 11, weight: active ? .semibold : .regular))
@@ -119,34 +158,116 @@ struct MenuBarPopoverView: View {
                                 )
                         }
                         .buttonStyle(.plain)
-                        .disabled(!viewModel.canSelect(preset))
+                        .disabled(viewModel.driver != nil && !viewModel.canSelect(preset))
+                        .help(l.t("Xem lại thay đổi trước khi áp dụng", "Review changes before applying"))
                     }
                 }
+            }
+
+            HStack(spacing: 6) {
+                testButton("dlss", title: l.t("Thử DLSS 4", "Test DLSS 4"), icon: "sparkles")
+                testButton("rt", title: l.t("Thử dò tia", "Test Ray Tracing"), icon: "rays")
             }
 
             Rectangle().fill(NVTheme.hairline).frame(height: 1)
 
             HStack {
-                Button(action: onOpenMain) {
+                Button(action: { onAction("open") }) {
                     Text(l.t("Mở bảng điều khiển…", "Open NVControl…"))
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.black.opacity(0.85))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(NVTheme.accent, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .keyboardShortcut("o", modifiers: .command)
                 Spacer()
-                Button(l.t("Thoát", "Quit"), action: onQuit)
+                if viewModel.menuSensors.usesSMC {
+                    Text("+ SMC").font(.caption2).foregroundStyle(NVTheme.textSecondary)
+                }
+                Button(l.t("Thoát", "Quit")) { onAction("quit") }
+                    .keyboardShortcut("q", modifiers: .command)
                     .buttonStyle(.plain)
                     .font(.system(size: 12))
                     .foregroundStyle(NVTheme.textSecondary)
             }
         }
         .padding(14)
-        .frame(width: 336)
+        .frame(width: MenuPanel.width)
         .background(NVTheme.canvasBg)
         .preferredColorScheme(.dark)
+    }
+
+    private func testButton(_ action: String, title: String, icon: String) -> some View {
+        Button { onAction(action) } label: {
+            Label(title, systemImage: icon)
+                .font(.system(size: 11.5, weight: .medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(action == "dlss" ? NVTheme.accent : NVTheme.textPrimary)
+                .frame(maxWidth: .infinity, minHeight: 28)
+                .background(NVTheme.surface, in: RoundedRectangle(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(NVTheme.hairline))
+        }
+        .buttonStyle(.plain)
+        .help(title)
+    }
+
+    private var temperatureUnit: UnitTemperature { UnitTemperature(forLocale: .autoupdatingCurrent) }
+    private func degrees(_ value: Double) -> String {
+        let reading = Measurement(value: value, unit: UnitTemperature.celsius).converted(to: temperatureUnit)
+        return String(format: "%.0f", reading.value)
+    }
+    private var temperatureText: String {
+        viewModel.smi.temperatureC.map { degrees($0) + " " + temperatureUnit.symbol } ?? "—"
+    }
+    private var powerText: String { viewModel.smi.powerW.map { String(format: "%.1f W", $0) } ?? "—" }
+    private var loadText: String { viewModel.smi.gpuUtilPct.map { "GPU \($0)%" } ?? "GPU —" }
+
+    private struct Row: Identifiable {
+        let title: String
+        let symbol: String
+        let value: String
+        var tint = NVTheme.textPrimary
+        var id: String { symbol }
+    }
+
+    private var rows: [Row] {
+        let sensors = viewModel.menuSensors
+        let smi = viewModel.smi
+        let vram = sensors.usedMiB.flatMap { used in
+            sensors.totalMiB.map { "\(used) / \($0) MiB" }
+        }
+        let clock = smi.memoryClockMHz.map { "\($0) MHz" }
+        let temp = sensors.memoryTemperature.map { degrees(Double($0)) + " " + temperatureUnit.symbol }
+        let memory = [clock, temp].compactMap { $0 }.joined(separator: "  ·  ")
+        var limit = "—"
+        if let cap = smi.powerLimitEnforcedW, cap > 0 {
+            limit = String(format: "%.0f W", cap)
+            if let requested = smi.powerLimitRequestedW, requested > cap {
+                limit += String(format: " ← %.0f W", requested)
+            }
+        }
+        let fans = sensors.fanReadings
+        let rpm = fans.map { fan in
+            let prefix = fans.count > 1 || fan.id > 0 ? "#\(fan.id + 1) " : ""
+            let stopped = fan.rpm == 0 && !sensors.fans.isEmpty
+            return prefix + (stopped ? l.t("Dừng", "Stopped") : "\(fan.rpm) RPM")
+        }.joined(separator: "  ·  ")
+        func pct(_ value: Int?) -> String { value.map { "\($0)%" } ?? "—" }
+        let watts = sensors.averagePowerW.map { String(format: "%.1f W", $0) }
+        let memoryTitle = temp == nil ? l.t("Xung bộ nhớ", "Memory clock") : l.t("Bộ nhớ", "Memory")
+        // Keep the rows in the same slots even when a sensor misses an update.
+        return [
+            Row(title: l.t("VRAM đang dùng", "VRAM in use"), symbol: "memorychip", value: vram ?? "—"),
+            Row(title: memoryTitle, symbol: "waveform.path.ecg", value: memory.isEmpty ? "—" : memory),
+            Row(title: l.t("Giới hạn công suất", "Power limit"), symbol: "bolt", value: limit),
+            Row(title: l.t("Công suất trung bình", "Average GPU power"), symbol: "bolt.circle", value: watts ?? "—"),
+            Row(title: l.t("Quạt GPU", "GPU fans"), symbol: "fan", value: rpm.isEmpty ? "—" : rpm),
+            Row(title: "PCIe", symbol: "point.3.connected.trianglepath.dotted", value: sensors.link ?? "—"),
+            Row(title: "NVENC / NVDEC", symbol: "film", value: "\(pct(smi.nvencUtilPct)) / \(pct(smi.nvdecUtilPct))")
+        ]
     }
 
     private func shortPresetLabel(_ preset: PerformancePreset) -> String {

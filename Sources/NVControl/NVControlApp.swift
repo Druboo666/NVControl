@@ -14,7 +14,7 @@ private let kNewWindowReady = Notification.Name("io.github.geekaudio.NVControl.n
 private let kResumeAfterUpdate = Notification.Name("io.github.geekaudio.NVControl.resumeAfterUpdate")
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let isDemoOnlyProcess = CommandLine.arguments.contains("--demo-only")
     private let isUIWindowProcess = CommandLine.arguments.contains("--ui-window")
     private lazy var viewModel = AppViewModel()
@@ -35,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     // Zero-Metal / Zero-SwiftUI Menu Bar Agent state (default process)
     private var statusItem: NSStatusItem?
-    private var statusMenu: NSMenu?
+    private var menuSeed: MenuSensors?
     private var agentPollTask: Task<Void, Never>?
     private var agentSmiPath: String?
     private var agentLanguage: AppLanguage = .zh
@@ -46,6 +46,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var lastAgentStatusTitle: String?
     private var uiWindowProcess: Process?
     private var menuDemoProcess: Process?
+    private var panelProcess: Process?
+    private var menuPanel: MenuPanel?
+    private static let presetKey = "NVCONTROL_MENU_PRESET"
 
     private func acquireLock(filename: String) -> Bool {
         let lockPath = (NSTemporaryDirectory() as NSString).appendingPathComponent(filename)
@@ -69,6 +72,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.appearance = NSAppearance(named: .darkAqua)
+
+        let args = CommandLine.arguments
+        if args.count == 4, args[1] == "--menu-panel", let x = Double(args[2]), let y = Double(args[3]),
+           x.isFinite, y.isFinite {
+            NSApp.disableRelaunchOnLogin()
+            NSApp.setActivationPolicy(.accessory)
+            viewModel.gpuInfo = SystemAccess.readGpuHardwareInfo()
+            viewModel.menuSensors = SystemAccess.menuPreview(for: viewModel.gpuInfo)
+            if let encoded = ProcessInfo.processInfo.environment["NVCONTROL_SENSOR_SEED"],
+               let data = Data(base64Encoded: encoded),
+               let seed = try? JSONDecoder().decode(MenuSensors.self, from: data) {
+                viewModel.menuSensors.fillPreview(from: seed, now: Date())
+            }
+            viewModel.smi = viewModel.menuSensors.sample
+            viewModel.kernel = SystemAccess.readKernelTelemetry()
+            let panel = MenuPanel(viewModel: viewModel, anchor: NSPoint(x: x, y: y))
+            menuPanel = panel
+            panel.makeKeyAndOrderFront(nil)
+            return
+        }
 
         if let index = CommandLine.arguments.firstIndex(of: "--dump-flow"),
            CommandLine.arguments.indices.contains(index + 1) {
@@ -138,7 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 DistributedNotificationCenter.default().postNotificationName(
                     kFocusWindowChildNotificationName,
                     object: nil,
-                    userInfo: nil,
+                    userInfo: ProcessInfo.processInfo.environment[Self.presetKey].map { ["preset": $0] },
                     deliverImmediately: true
                 )
                 exit(0)
@@ -170,6 +193,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 try await self.restartUpdatedApp()
             }
             viewModel.start()
+            if let preset = ProcessInfo.processInfo.environment[Self.presetKey] {
+                viewModel.requestMenuPreset(preset)
+            }
             openMainWindow()
             if mainWindow?.isVisible == true, let token = ProcessInfo.processInfo.environment[Self.updateTokenKey], UUID(uuidString: token) != nil {
                 dnc.postNotificationName(kNewWindowReady, object: token, userInfo: nil, deliverImmediately: true)
@@ -309,6 +335,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc private func handleFocusWindowChild(_ notification: Notification) {
         openMainWindow()
+        if let preset = notification.userInfo?["preset"] as? String {
+            viewModel.requestMenuPreset(preset)
+        }
     }
 
     @objc private func handlePrefsChanged(_ notification: Notification) {
@@ -346,6 +375,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         } else {
             agentPollTask?.cancel()
             agentPollTask = nil
+            if let panelProcess, panelProcess.isRunning { panelProcess.terminate() }
             if let ui = uiWindowProcess, ui.isRunning {
                 ui.terminate()
             }
@@ -363,7 +393,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if !flag {
                 openMainWindow()
             }
-        } else if !isDemoOnlyProcess {
+        } else if !isDemoOnlyProcess && menuPanel == nil {
             launchOrFocusUIWindow()
         }
         return true
@@ -470,20 +500,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             button.imagePosition = .imageLeading
             button.title = (agentMenuBarMode == .iconOnly) ? "" : " GPU"
             button.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+            button.target = self
+            button.action = #selector(menuButtonPressed(_:))
+            button.sendAction(on: [.leftMouseDown, .rightMouseDown])
+            button.setAccessibilityLabel("NVControl")
+            button.toolTip = "NVControl"
         }
-        let menu = NSMenu()
-        menu.delegate = self
-        menu.autoenablesItems = false
-        item.menu = menu
         statusItem = item
-        statusMenu = menu
     }
 
-    private func agentReadFastTelemetry() {
-        agentKernel = SystemAccess.readKernelTelemetry()
-        let iokit = SystemAccess.readIOKitGpuTelemetry()
-        if iokit.available {
-            agentSmi = agentSmi.available ? agentSmi.merged(withFallback: iokit) : iokit
+    @objc private func menuButtonPressed(_ button: NSStatusBarButton) {
+        guard !handingOff, let window = button.window else { return }
+        if let panelProcess, panelProcess.isRunning {
+            panelProcess.terminate()
+            return
+        }
+        guard let executable = Bundle.main.executableURL else { return }
+        let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
+        let point = NSScreen.screens.contains { $0.frame.intersects(anchor) }
+            ? NSPoint(x: anchor.midX, y: anchor.minY) : NSEvent.mouseLocation
+        let panel = Process()
+        let response = Pipe()
+        panel.executableURL = executable
+        panel.arguments = ["--menu-panel", String(Double(point.x)), String(Double(point.y))]
+        if let seed = menuSeed, let data = try? JSONEncoder().encode(seed) {
+            var environment = ProcessInfo.processInfo.environment
+            environment["NVCONTROL_SENSOR_SEED"] = data.base64EncodedString()
+            panel.environment = environment
+        }
+        panel.standardOutput = response
+        panel.terminationHandler = { [weak self] child in
+            let success = child.terminationReason == .exit && child.terminationStatus == 0
+            let data = response.fileHandleForReading.readDataToEndOfFile()
+            let line = String(decoding: data, as: UTF8.self).split(separator: "\n").last
+            Task { @MainActor in
+                guard let self, self.panelProcess === child else { return }
+                self.panelProcess = nil
+                guard success, !self.handingOff, let line, line.hasPrefix("NVControlMenu:") else { return }
+                let command = String(line.dropFirst("NVControlMenu:".count))
+                switch command {
+                case "open": self.launchOrFocusUIWindow()
+                case "quit": NSApp.terminate(nil)
+                case "dlss": self.launchMenuDemo(modeArg: "--demo-dlss")
+                case "rt": self.launchMenuDemo(modeArg: "--demo-rt")
+                case "balanced-apps", "max-gaming", "low-latency": self.launchOrFocusUIWindow(preset: command)
+                default: break
+                }
+            }
+        }
+        do {
+            try panel.run()
+            panelProcess = panel
+        } catch {
+            launchOrFocusUIWindow()
         }
     }
 
@@ -532,153 +601,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
 
         agentPollTask = Task { [weak self] in
-            var tick = 0
+            var sampler = MenuSensorSampler(helper: self?.agentSmiPath)
             while !Task.isCancelled {
                 guard let self else { return }
-                let needPower = (self.agentMenuBarMode == .tempAndPower)
-                let pollRusdNow = needPower && (tick % 2 == 0)
-                let smiPath = self.agentSmiPath
-                let (k, snap) = await Task.detached(priority: .utility) { [pollRusdNow, smiPath] () -> (KernelTelemetry, SmiSnapshot) in
-                    let kt = SystemAccess.readKernelTelemetry()
-                    if pollRusdNow, let smiPath {
-                        let full = await SystemAccess.pollSmi(smiPath: smiPath, gpuIndex: 0)
-                        return (kt, full)
-                    }
-                    return (kt, SystemAccess.readIOKitGpuTelemetry())
+                let (kernel, gpu, fast) = await Task.detached(priority: .utility) {
+                    (SystemAccess.readKernelTelemetry(), SystemAccess.soleMenuGPU(), SystemAccess.readIOKitGpuTelemetry())
                 }.value
-
-                if self.agentKernel != k {
-                    self.agentKernel = k
-                }
-                if snap.available {
-                    if snap.source == .rusd {
-                        self.agentSmi = snap
-                    } else if self.agentSmi.source == .rusd {
-                        self.agentSmi = self.agentSmi.merged(withFallback: snap)
-                    } else {
-                        self.agentSmi = snap
-                    }
+                guard !Task.isCancelled else { return }
+                self.agentKernel = kernel
+                self.agentSmi = fast
+                if let gpu, let seed = self.menuSeed {
+                    var preview = SystemAccess.menuPreview(for: gpu)
+                    preview.fillPreview(from: seed, now: Date())
+                    self.agentSmi = preview.sample
                 }
                 self.updateAgentStatusTitle()
-                tick &+= 1
-
-                let interval = max(self.agentPollMode.activeSysctlSeconds * 2.5, 5.0)
-                try? await Task.sleep(for: .seconds(interval))
+                // Use the existing idle poll, keeping the status process free of Metal.
+                if let gpu, self.panelProcess?.isRunning != true {
+                    let sensors = await sampler.sample(for: gpu)
+                    guard !Task.isCancelled else { return }
+                    self.menuSeed = sensors
+                    self.agentSmi = sensors.sample
+                    self.updateAgentStatusTitle()
+                } else if gpu == nil {
+                    self.menuSeed = nil
+                }
+                try? await Task.sleep(for: .seconds(max(self.agentPollMode.activeSysctlSeconds * 2.5, 5)))
             }
         }
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        agentReadFastTelemetry()
-        updateAgentStatusTitle()
-
-        let l10n = L10n(lang: agentLanguage)
-        let titleItem = NSMenuItem(
-            title: l10n.t("NVControl · Giám sát GPU", "NVControl · GPU Monitor"),
-            action: nil,
-            keyEquivalent: ""
-        )
-        titleItem.isEnabled = false
-        menu.addItem(titleItem)
-
-        var metrics: [String] = []
-        if let t = agentSmi.temperatureC {
-            metrics.append(String(format: "%.0f°C", t))
-        }
-        if let w = agentSmi.powerW {
-            metrics.append(String(format: "%.1fW", w))
-        }
-        if let u = agentSmi.gpuUtilPct {
-            metrics.append("GPU \(u)%")
-        }
-        let metricsLine = metrics.isEmpty
-            ? l10n.t("Telemetry đang chờ tín hiệu GPU", "Waiting for GPU telemetry")
-            : metrics.joined(separator: "  ·  ")
-        let mItem = NSMenuItem(title: metricsLine, action: nil, keyEquivalent: "")
-        mItem.isEnabled = false
-        menu.addItem(mItem)
-
-        let vramStr = !agentKernel.hasVRAMReading ? "— VRAM" : agentKernel.vramBudgetBytes > 0
-            ? String(format: "%.0f / %.0f MiB VRAM", agentKernel.vramMappedMiB, agentKernel.vramBudgetMiB)
-            : String(format: "%.0f MiB VRAM", agentKernel.vramMappedMiB)
-        let wired = agentKernel.hasWiredReading ? String(format: "%.0f MiB", agentKernel.wiredMiB) : "—"
-        let kLine = "\(vramStr)  ·  \(l10n.t("RAM Wired", "Wired")) \(wired)"
-        let kItem = NSMenuItem(title: kLine, action: nil, keyEquivalent: "")
-        kItem.isEnabled = false
-        menu.addItem(kItem)
-
-        if FileManager.default.fileExists(atPath: NullMothGameModeStatus.activeMarkerPath) {
-            let gmItem = NSMenuItem(
-                title: l10n.t("NullMoth Game Mode: Đang hoạt động", "NullMoth Game Mode: Active"),
-                action: nil,
-                keyEquivalent: ""
-            )
-            gmItem.isEnabled = false
-            menu.addItem(gmItem)
-        }
-
-        menu.addItem(.separator())
-
-        let openItem = NSMenuItem(
-            title: l10n.t("Mở bảng điều khiển NVControl…", "Open NVControl…"),
-            action: #selector(menuOpenMainWindow(_:)),
-            keyEquivalent: "o"
-        )
-        openItem.target = self
-        menu.addItem(openItem)
-
-        let dlssItem = NSMenuItem(
-            title: l10n.t("Test DLSS 4 (Port Horizon RTX)", "Test DLSS 4 (Port Horizon RTX)"),
-            action: #selector(menuRunDlssDemo(_:)),
-            keyEquivalent: ""
-        )
-        dlssItem.target = self
-        menu.addItem(dlssItem)
-
-        let rtItem = NSMenuItem(
-            title: l10n.t("Test Ray Tracing (BVH)", "Test Ray Tracing (BVH)"),
-            action: #selector(menuRunRtDemo(_:)),
-            keyEquivalent: ""
-        )
-        rtItem.target = self
-        menu.addItem(rtItem)
-
-        menu.addItem(.separator())
-
-        let quitItem = NSMenuItem(
-            title: l10n.t("Thoát NVControl", "Quit NVControl"),
-            action: #selector(menuQuitAll(_:)),
-            keyEquivalent: "q"
-        )
-        quitItem.target = self
-        menu.addItem(quitItem)
-    }
-
-    @objc private func menuOpenMainWindow(_ sender: Any?) {
-        launchOrFocusUIWindow()
-    }
-
-    @objc private func menuRunDlssDemo(_ sender: Any?) {
-        launchMenuDemo(modeArg: "--demo-dlss")
-    }
-
-    @objc private func menuRunRtDemo(_ sender: Any?) {
-        launchMenuDemo(modeArg: "--demo-rt")
-    }
-
-    @objc private func menuQuitAll(_ sender: Any?) {
-        guard !handingOff else { return }
-        NSApp.terminate(nil)
-    }
-
-    private func launchOrFocusUIWindow() {
+    private func launchOrFocusUIWindow(preset: String? = nil) {
         guard !handingOff else { return }
         if let running = uiWindowProcess, running.isRunning {
             DistributedNotificationCenter.default().postNotificationName(
                 kFocusWindowChildNotificationName,
                 object: nil,
-                userInfo: nil,
+                userInfo: preset.map { ["preset": $0] },
                 deliverImmediately: true
             )
             NSRunningApplication(processIdentifier: running.processIdentifier)?.activate(options: [])
@@ -693,6 +652,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         windowID = id
         var environment = ProcessInfo.processInfo.environment
         environment[Self.windowIDKey] = id
+        environment[Self.presetKey] = preset
         proc.environment = environment
         proc.terminationHandler = { [weak self] _ in
             Task { @MainActor in
@@ -865,10 +825,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             await captureView(mainCaptureView, to: (outputDir as NSString).appendingPathComponent(filename))
         }
 
-        let popSize = NSSize(width: 336, height: 420)
+        var sampler = MenuSensorSampler(helper: viewModel.smiPath)
+        viewModel.menuSensors = await sampler.sample(for: viewModel.gpuInfo)
+        viewModel.smi = viewModel.menuSensors.sample
+        let popView = MenuBarPopoverView(viewModel: viewModel, onAction: { _ in })
         let popHosting = NSHostingController(
-            rootView: MenuBarPopoverView(viewModel: viewModel, onOpenMain: {}, onQuit: {})
+            rootView: popView
         )
+        let popSize = popHosting.view.fittingSize
         popHosting.sizingOptions = []
         let popWin = NSWindow(
             contentRect: NSRect(origin: .zero, size: popSize),

@@ -29,6 +29,8 @@ Monitor temperature, power and GPU load while you work. Set a frame limit for on
 这是 [`GeekAudio/NVControl`](https://github.com/GeekAudio/NVControl) 维护的本地化分支，已同步上游 NVControl v2.1，并保留中文使用习惯、GeekAudio 更新源和驱动安装相关功能。
 
 - 支持 **简体中文、English、Tiếng Việt、বাংলা、Русский** 五种界面语言，侧边栏切换后立即生效。
+- **菜单栏**左键、右键或按住 Control 点击都打开同一个实时监控小窗。再次点击、按 Esc 或点击外部收起。可复制读数、启动 DLSS 或光追测试，选择快速配置会在主窗口打开更改预览。确认前不会写入配置。
+- 小窗按当前 GPU 的 PCI 设备匹配显存占用和链路信息。显存占用取自 IOAccelerator，和 BAR1 已映射显存、显存控制器忙率分别显示。扩展传感器可提供分路风扇、平均功耗和显存温度，缺失读数显示为横线，未上报的显存温度自动隐藏。系统温度单位用于小窗。
 - 简体中文覆盖概览、显示、3D 与性能、应用配置、系统、安装提示、更新流程和全部驱动参数说明。
 - **概览**在 ReBAR 旁显示所选 GPU 的 BAR1 物理基址和 Above 4G。后者表示驱动是否观测到位于 4 GiB 及以上地址的 PCI 窗口。旧驱动未提供的字段显示“未知”，BIOS 设置需另行确认。
 - 更新检查和自动更新使用 `GeekAudio/NVControl` 的 GitHub Releases，ZIP 下载后先校验 SHA-256、应用身份和版本，再以原子方式替换当前应用。
@@ -91,7 +93,11 @@ The three gauges show **GPU temperature, power draw and core load**. Switch the 
 - **Memory** shows physical VRAM separately from Metal’s recommended working set. In the preview above, the card has 6,144 MB of VRAM and Metal recommends 4,360 MB per app. The memory panel also tracks mapped VRAM, wired system RAM, swap, display flip latency and GPU timeouts.
 - **Sensors** use the bundled `nvmtl-smi` helper for detailed readings. NVControl also reads the counters available through IOKit when the helper cannot supply a value.
 
-Close the window to leave the menu bar monitor running. Its menu shows current readings, opens the control panel and launches either graphics test. Choose **Quit NVControl** to stop the monitor.
+Close the window to leave the menu bar monitor running. Left-click, right-click or Control-click the status item to see the same live panel, copy readings, preview a preset or run a benchmark. Click outside the panel, press Escape or click the item again to close it and end the panel's sampling process. Choose **Quit** in the panel to stop the monitor.
+
+The panel uses the selected accelerator and its PCI parent. It can supplement missing readings from a live [SMCNvidiaGPU](https://github.com/zzzyy678/SMCNvidiaGPU) plugin on a single-GPU system. Its fan, temperature and power data inspired this panel. The plugin is optional. NVControl reads its published sysctls without installing a kext or writing SMC keys.
+
+The bundled `nvmtl-smi` supports both the existing numeric GPU index and the read-only `--sensors <NVAccel registry ID>` command for the 620.70.06 shared-data layout. The panel checks protocol version 1 and both accelerator and PCI registry IDs before using its readings. If identity checks fail it keeps the available per-device registry readings. See [component notices](assets/helpers/licenses/) for the helper's sources and licenses.
 
 In **System**, you can enable **Launch at Login** and choose a menu bar readout. Show just the icon, temperature alone, temperature with load, or temperature with power. **Fast**, **Balanced** and **Eco** change the sampling interval. Choose **On Demand** or the **Icon** readout to stop periodic background polling when the window is closed.
 

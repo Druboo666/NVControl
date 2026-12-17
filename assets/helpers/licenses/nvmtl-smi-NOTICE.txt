@@ -1,0 +1,42 @@
+nvmtl-smi · read-only NVIDIA telemetry helper for Intel macOS
+
+Required Notice: Copyright (c) 2026 NullMoth Systems (https://nullmothsystems.com)
+
+Driver project and helper sources
+https://github.com/GeekAudio/nvidia-macos-driver/tree/66e4dde4d334f0cb6208a63456e891cb0962d66a/tools/nvmtl-smi
+Based on HighDelay/nvidia-macos-driver-nvk at 945ebefcd1e80b82db438202e732953eb9eeeb49.
+The driver license is included in NullMoth-LICENSE-PolyForm-Noncommercial-1.0.0.txt.
+The scope of this notice is the nvmtl-smi helper and its components.
+The host application retains its own license.
+
+The helper uses the RM interface from the patched NVK Mesa tree.
+Mesa 26.3.1, revision fec8830e9c94b1d67f3d8469467d5529fb2978cd.
+https://gitlab.freedesktop.org/mesa/mesa
+See Mesa-license.rst. The macOS patches ship in the driver source under nvk/.
+
+NVIDIA open GPU kernel modules 620.70.06, revision e6a2e01579fbbd1ca2ed43fef2ee2589e9bd8bd9.
+https://github.com/NVIDIA/open-gpu-kernel-modules
+See NVIDIA-open-gpu-kernel-modules-COPYING.txt. The class 0xde shared data layout
+comes from NVIDIA's cl00de.h, whose notice follows.
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2022-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: MIT
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a
+ * copy of this software and associated documentation files (the "Software"),
+ * to deal in the Software without restriction, including without limitation
+ * the rights to use, copy, modify, merge, publish, distribute, sublicense,
+ * and/or sell copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+ * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */

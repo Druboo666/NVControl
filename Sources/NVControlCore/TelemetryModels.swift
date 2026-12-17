@@ -64,13 +64,13 @@ public struct ThrottleReason: Identifiable, Hashable, Sendable {
     public var id: UInt32 { mask }
 }
 
-public enum TelemetrySource: String, Equatable, Sendable {
+public enum TelemetrySource: String, Equatable, Sendable, Codable {
     case none
     case iokit
     case rusd
 }
 
-public struct SmiSnapshot: Equatable, Sendable {
+public struct SmiSnapshot: Equatable, Sendable, Codable {
     public var temperatureC: Double?
     public var powerW: Double?
     public var powerLimitRequestedW: Double?

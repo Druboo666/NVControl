@@ -370,17 +370,12 @@ echo "[3/4] Assembling NVControl.app bundle..."
 cp "$BIN" "$SIGN_APP/Contents/MacOS/NVControl"
 chmod 755 "$SIGN_APP/Contents/MacOS/NVControl"
 strip -x "$SIGN_APP/Contents/MacOS/NVControl" 2>/dev/null || true
-SMI_SRC=""
-if [ -x "$ROOT/assets/helpers/nvmtl-smi" ]; then
-  SMI_SRC="$ROOT/assets/helpers/nvmtl-smi"
-elif [ -x "/usr/local/bin/nvmtl-smi" ]; then
-  SMI_SRC="/usr/local/bin/nvmtl-smi"
-fi
-if [ -n "$SMI_SRC" ]; then
-  mkdir -p "$SIGN_APP/Contents/Helpers"
-  cp "$SMI_SRC" "$SIGN_APP/Contents/Helpers/nvmtl-smi"
-  chmod 755 "$SIGN_APP/Contents/Helpers/nvmtl-smi"
-fi
+SMI_SRC="$ROOT/assets/helpers/nvmtl-smi"
+mkdir -p "$SIGN_APP/Contents/Helpers" "$SIGN_APP/Contents/Resources/Licenses"
+install -m 755 "$SMI_SRC" "$SIGN_APP/Contents/Helpers/nvmtl-smi"
+ditto --norsrc --noextattr "$ROOT/assets/helpers/licenses" "$SIGN_APP/Contents/Resources/Licenses/nvmtl-smi"
+cp "$ROOT/LICENSE" "$SIGN_APP/Contents/Resources/Licenses/NVControl.txt"
+cp "$ROOT/CREDITS.md" "$SIGN_APP/Contents/Resources/Licenses/CREDITS.md"
 if [ -d "$ROOT/assets/models" ]; then
   mkdir -p "$SIGN_APP/Contents/Resources/Models"
   cp "$ROOT/assets/models"/*.nvmesh.zlib "$SIGN_APP/Contents/Resources/Models/" 2>/dev/null || true
@@ -420,7 +415,7 @@ cat > "$SIGN_APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleShortVersionString</key>
     <string>2.1.5</string>
     <key>CFBundleVersion</key>
-    <string>31</string>
+    <string>32</string>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
     <key>LSUIElement</key>
@@ -435,10 +430,10 @@ PLIST
 
 echo "[4/4] Signing NVControl.app..."
 xattr -cr "$SIGN_APP"
-if [ -x "$SIGN_APP/Contents/Helpers/nvmtl-smi" ]; then
-  codesign --force --sign - --timestamp=none "$SIGN_APP/Contents/Helpers/nvmtl-smi"
-fi
-codesign --force --deep --sign - --timestamp=none "$SIGN_APP"
+# Preserve the helper signature shared with the driver release.
+codesign --verify --strict "$SIGN_APP/Contents/Helpers/nvmtl-smi"
+codesign --force --sign - --timestamp=none "$SIGN_APP"
+cmp "$SMI_SRC" "$SIGN_APP/Contents/Helpers/nvmtl-smi"
 codesign --verify --deep --strict "$SIGN_APP"
 rm -rf "$APP"
 mkdir -p "$DIST"
