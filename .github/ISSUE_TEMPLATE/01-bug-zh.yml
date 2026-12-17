@@ -1,0 +1,72 @@
+name: 故障报告（简体中文）
+description: 反馈界面异常、数据误判、设置保存失败或驱动未按预期运行。
+title: "[故障] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先[搜索已有问题](https://github.com/GeekAudio/NVControl/issues)，每份报告描述一个问题。
+        **内容将公开。** 请遮盖用户名、个人路径、序列号、UUID 和密钥。只附相关截图或日志片段，勿上传完整 EFI、配置或系统报告。
+  - type: input
+    id: version
+    attributes:
+      label: NVControl 版本
+      description: 如使用自行编译的版本，请填写构建号或提交号。
+      placeholder: v2.1.5（构建 30）
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: macOS 版本与显卡
+      description: 涉及显示问题时，请补充显示器数量、分辨率、刷新率及镜像或扩展模式。
+      placeholder: macOS 26.6，RTX 3080，双屏扩展，4K 60 Hz 和 1080p 75 Hz
+    validations:
+      required: true
+  - type: input
+    id: driver
+    attributes:
+      label: 驱动版本（选填）
+      description: 已知时请注明驱动来源、版本或提交号。
+  - type: dropdown
+    id: stage
+    attributes:
+      label: 最先在哪一步发现异常？
+      options:
+        - 界面显示、翻译或监测数据
+        - 检查、应用或保存设置
+        - 已保存，实际运行效果与预期不符
+        - 安装、启动、更新或崩溃
+        - 其他或暂时无法判断
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 如何复现？
+      description: 从哪个页面开始、点击了什么、出现频率如何？涉及帧路径时请说明是实时还是回放。
+      placeholder: |
+        1. 打开…
+        2. 选择…
+        3. 观察…
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: 实际结果
+      description: 请写出界面显示和错误原文。涉及策略时，分别说明界面选择、保存后回读值、运行记录或实际效果，以及是否重新登录。未核实的部分可写“未知”。
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 已脱敏的截图或日志片段（选填）
+      description: 如已有相关记录，可直接拖入。无需为提交报告开启详细计时或修改驱动配置。

@@ -1,0 +1,34 @@
+name: 功能建议（简体中文）
+description: 描述使用中遇到的困难，以及你希望 NVControl 如何改进。
+title: "[建议] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先[搜索已有建议](https://github.com/GeekAudio/NVControl/issues)。**内容将公开。**
+        请遮盖用户名、个人路径、序列号、UUID 和密钥，勿上传完整 EFI、配置或系统报告。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你想完成什么？目前卡在哪一步？
+      description: 请描述使用场景、涉及的页面和现在的操作步骤。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 希望如何改进？
+      description: 描述改进后的操作和可观察的结果。涉及设置时，可分别说明界面要展示什么、需要保存什么、如何确认实际生效。
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 相关版本与硬件（选填）
+      description: 可填写 NVControl 和 macOS 版本、显卡、显示器数量及驱动版本。
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 现有办法或已脱敏的示意图（选填）
+      description: 目前如何处理？还有哪些不便？

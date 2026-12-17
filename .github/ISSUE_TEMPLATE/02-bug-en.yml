@@ -1,0 +1,72 @@
+name: Bug report (English)
+description: Report a UI problem, an incorrect reading, a save failure, or an unexpected runtime result.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please [search existing issues](https://github.com/GeekAudio/NVControl/issues) first and report one problem at a time.
+        **Reports are public.** Redact usernames, personal paths, serial numbers, UUIDs, and secrets. Share only relevant screenshots or log excerpts. Omit full EFI folders, configuration files, and system reports.
+  - type: input
+    id: version
+    attributes:
+      label: NVControl version
+      description: For a custom build, include the build number or commit.
+      placeholder: v2.1.5 (build 30)
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: macOS version and GPU
+      description: For display issues, include the number of displays, resolutions, refresh rates, and whether the desktop is mirrored or extended.
+      placeholder: macOS 26.6, RTX 3080, two extended displays at 4K 60 Hz and 1080p 75 Hz
+    validations:
+      required: true
+  - type: input
+    id: driver
+    attributes:
+      label: Driver version (optional)
+      description: Include the driver source, release, or commit if known.
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Where did you first notice the problem?
+      options:
+        - Interface, translation, or telemetry
+        - Reviewing, applying, or saving settings
+        - Settings were saved but runtime behavior differs
+        - Installation, launch, update, or crash
+        - Other or unsure
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Which page did you open, what did you click, and how often does it happen? For frame flow, specify live view or replay.
+      placeholder: |
+        1. Open…
+        2. Select…
+        3. Observe…
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Actual result
+      description: Include the exact message. For policies, describe the UI selection, the value read back after saving, runtime evidence or behavior, and whether you logged back in. Mark unverified details as unknown.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Redacted screenshots or log excerpts (optional)
+      description: Attach any relevant evidence you already have. You can file this report without enabling detailed timing or changing driver settings.
