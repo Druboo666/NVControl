@@ -833,7 +833,7 @@ public enum RussianStrings {
 
         // NVK engine and power
         "Dynamic H.264 Encode Boost": "Динамическое ускорение кодирования H.264",
-        "Boost only while hardware H.264 encoding is active. Releases automatically when encoding stops. Requires a compatible driver.": "Частота повышается только во время аппаратного кодирования H.264 и автоматически снижается после его остановки. Требуется совместимый драйвер.",
+        "Boost during bursts of batch H.264 hardware encoding. Does not boost real-time sessions. Requires a compatible driver.": "Частота повышается при пакетном аппаратном кодировании H.264, но не в режиме реального времени. Требуется совместимый драйвер.",
         "GPU Clock Boost Policy (NVRM_610_BOOST)": "Режим повышения частоты GPU (NVRM_610_BOOST)",
         "Control when NVK boosts GPU clocks: Apps avoids keeping WindowServer at high clocks.": "Определяет, когда NVK повышает частоту GPU. В режиме «Приложения» WindowServer не удерживает высокие частоты.",
         "WindowServer VRAM Headroom": "Резерв VRAM для WindowServer",

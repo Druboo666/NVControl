@@ -837,7 +837,7 @@ public enum BanglaStrings {
 
         // NVK engine and power
         "Dynamic H.264 Encode Boost": "ডায়নামিক H.264 এনকোড বুস্ট",
-        "Boost only while hardware H.264 encoding is active. Releases automatically when encoding stops. Requires a compatible driver.": "শুধু হার্ডওয়্যার H.264 এনকোডিং চলাকালে ক্লক বাড়ায়। এনকোডিং বন্ধ হলে স্বয়ংক্রিয়ভাবে বুস্ট ছেড়ে দেয়। সামঞ্জস্যপূর্ণ ড্রাইভার প্রয়োজন।",
+        "Boost during bursts of batch H.264 hardware encoding. Does not boost real-time sessions. Requires a compatible driver.": "ব্যাচ H.264 হার্ডওয়্যার এনকোডিংয়ের সময় বুস্ট করে। রিয়েল-টাইম সেশনে বুস্ট করে না। সামঞ্জস্যপূর্ণ ড্রাইভার প্রয়োজন।",
         "GPU Clock Boost Policy (NVRM_610_BOOST)": "GPU ক্লক Boost নীতি (NVRM_610_BOOST)",
         "Control when NVK boosts GPU clocks: Apps avoids keeping WindowServer at high clocks.": "NVK কখন GPU ক্লক বাড়াবে তা ঠিক করে: 'অ্যাপ' বাছলে WindowServer-এর জন্য ক্লক উঁচুতে আটকে থাকে না।",
         "WindowServer VRAM Headroom": "WindowServer-এর জন্য বাড়তি VRAM",

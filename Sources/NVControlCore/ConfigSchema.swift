@@ -467,7 +467,7 @@ public enum DriverCatalog {
             id: "nvenc-dynamic-boost",
             group: .performance,
             title: "Dynamic H.264 Encode Boost",
-            subtitle: "Boost only while hardware H.264 encoding is active. Releases automatically when encoding stops. Requires a compatible driver.",
+            subtitle: "Boost during bursts of batch H.264 hardware encoding. Does not boost real-time sessions. Requires a compatible driver.",
             storage: .confUserBlock,
             key: "NVMTL_NVENC_DYNAMIC_BOOST",
             kind: .toggle,
