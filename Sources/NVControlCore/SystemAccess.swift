@@ -701,7 +701,7 @@ public enum SystemAccess {
         guard let smi = smiPath ?? locateSmiBinary() else { return iokit }
         let res = await runProcess(executable: smi, arguments: ["\(gpuIndex)"], timeoutSeconds: 4.5)
         guard res.exitCode == 0 else { return iokit }
-        let rusd = TelemetryParsers.parseSmiOutput(res.stdout)
+        let rusd = TelemetryParsers.parseSmiOutput(res.stdout, pstateEncoding: .legacyRUSDBitmask)
         return rusd.available ? rusd.merged(withFallback: iokit) : iokit
     }
 
