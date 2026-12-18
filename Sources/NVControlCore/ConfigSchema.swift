@@ -901,6 +901,10 @@ public enum DriverCatalog {
 
     // System-only controls are intentionally excluded from performance presets,
     // generic search and portable profiles. They use the same reviewed write plan.
+    public static let readySubmitKey = "NVMTL_WS_READY_SUBMIT"
+    public static let singleSurfaceKey = "NVMTL_WS_SINGLE_SURFACE"
+    public static let desktopTroubleshootingKeys: Set<String> = [readySubmitKey, singleSurfaceKey]
+
     public static let windowServer: [SettingDescriptor] = {
         let off = EnumOption(value: "0", label: "Off")
         let vtd = EnumOption(value: "applevtd", label: "AppleVTD")
@@ -922,10 +926,16 @@ public enum DriverCatalog {
         }
         return metal + [setting(DriverSettings.reservedTail, "Reserved tail submission", [vtd]),
                         setting(NVKFenceDiagnostics.key, "NVK · Single binary fence wait",
-                                [vtd, EnumOption(value: "WindowServer", label: "WindowServer")])]
+                                [vtd, EnumOption(value: "WindowServer", label: "WindowServer")]),
+                        setting(readySubmitKey, "Ready queue submission", []),
+                        setting(singleSurfaceKey, "Single-surface handoff", [])]
     }()
 
-    public static let vtdGroup = windowServer.filter { $0.key != VTDPolicy.sweep.rawValue }
+    public static let stutterControls: [SettingDescriptor] = [readySubmitKey, singleSurfaceKey, VTDPolicy.sweep.rawValue]
+        .compactMap { key in windowServer.first { $0.key == key } }
+    public static let vtdGroup = windowServer.filter {
+        $0.key != VTDPolicy.sweep.rawValue && !desktopTroubleshootingKeys.contains($0.key)
+    }
     public static let editable = all + windowServer
     public static let byId: [String: SettingDescriptor] = Dictionary(uniqueKeysWithValues: editable.map { ($0.id, $0) })
 }

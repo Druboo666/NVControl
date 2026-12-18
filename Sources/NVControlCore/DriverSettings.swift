@@ -79,7 +79,8 @@ public struct DriverSettings: Sendable {
         var fileValues = overrides
         var defaults: [String: String] = [:]
         var supported: Set<String> = []
-        let policyIDs = Self.editablePolicyIDs(conf: conf, gpu: gpu, metal: vtdPolicyKeys, tail: reservedTailSupported,
+        let desktop = metalInstalled ? keys.intersection(DriverCatalog.desktopTroubleshootingKeys) : []
+        let policyIDs = Self.editablePolicyIDs(conf: conf, gpu: gpu, metal: vtdPolicyKeys, desktop: desktop, tail: reservedTailSupported,
                                                fence: nvkFenceSupported == true && nvkAppleVTD)
         let canWriteBoost = Self.canOverrideBoost(in: text)
         for d in DriverCatalog.editable {
@@ -92,7 +93,8 @@ public struct DriverSettings: Sendable {
                     defaults[d.id] = ConfigEngine.confGetAny(from: reset, key: d.key)
                 }
             }
-            if VTDPolicy(rawValue: d.key) != nil || d.key == NVKFenceDiagnostics.key || d.key == Self.reservedTail {
+            if VTDPolicy(rawValue: d.key) != nil || d.key == NVKFenceDiagnostics.key || d.key == Self.reservedTail ||
+                DriverCatalog.desktopTroubleshootingKeys.contains(d.key) {
                 if policyIDs.contains(d.id) { supported.insert(d.id) }
                 continue
             }
@@ -139,9 +141,9 @@ public struct DriverSettings: Sendable {
     }
 
     private static func editablePolicyIDs(conf: String?, gpu: GpuHardwareInfo,
-                                          metal: Set<VTDPolicy>, tail: Bool, fence: Bool) -> Set<String> {
+                                          metal: Set<VTDPolicy>, desktop: Set<String>, tail: Bool, fence: Bool) -> Set<String> {
         guard let conf, gpu.nvrmRegistryID != nil else { return [] }
-        var ids = Set(metal.map(\.rawValue))
+        var ids = Set(metal.map(\.rawValue)).union(desktop)
         if tail { ids.insert(Self.reservedTail) }
         if fence { ids.insert(NVKFenceDiagnostics.key) }
         // Keep overrides in the installer's own block. Don't offer a write
@@ -194,7 +196,7 @@ public struct DriverSettings: Sendable {
         let installed = FileManager.default.isReadableFile(atPath: root + metal)
         if installed {
             // Only the Metal plugin can attest to these conditional policies.
-            let policyKeys = Set(VTDPolicy.allCases.map(\.rawValue))
+            let policyKeys = Set(VTDPolicy.allCases.map(\.rawValue)).union(DriverCatalog.desktopTroubleshootingKeys)
             probe(metal, configKeys.union(policyKeys).union(["nvmultigpu", "applevtd", "dual-pool-ring",
                                                              vtdAutoMarker, reservedTail, NVKFenceDiagnostics.key]))
         }
