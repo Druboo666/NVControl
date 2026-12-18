@@ -42,6 +42,7 @@ Monitor temperature, power and GPU load while you work. Set a frame limit for on
 - 在 **系统 → WindowServer 策略** 中，通过“AppleVTD 自动优化”统一管理受支持的 7 项 Metal 条件选择器和 NVK 栅栏等待。选择“自动”时，优先继承驱动默认值，旧插件使用显式 `applevtd`。选择“关闭”时为受支持项暂存 `0`。点击“检查并应用”确认，保存后注销并重新登录。P010 主动清理及其他独立配置保持原样。手动配置不会因启动、刷新、切换性能预设或导入方案被自动覆盖。
 - 展开 **配置条件与运行记录** 可查看已保存的配置、AppleVTD 条件和采样前两分钟的日志证据。驱动仅记录部分事件，无匹配记录时不能据此判断功能是否关闭。点击“刷新”重新采样。
 - 相邻提交策略 `NVMTL_WS_FOLLOWUP_SUBMIT=applevtd` 的匹配要求检测到 AppleVTD，`NVMTL_WS_IDLE_SUBMIT` 和 `NVMTL_WS_READY_SUBMIT` 都设为 `WindowServer`，且同步配置允许提前提交。配置阻止匹配时，悬停可查看对应键名。启用诊断记录后，驱动在首次接受及累计每 1024 次时记录事件。只有当前插件的 WindowServer 日志匹配时才显示“已接受相邻提交”。
+- 「系统 → WindowServer 策略 → 卡顿排查」提供就绪队列直接提交、单表面快速交接、P010 活跃映射保留三个独立控件。「驱动默认」只清除对应的用户覆盖；「关闭」写入 `0`。每次只改一项，应用后注销再登录。桌面卡顿先测就绪队列，10 位视频卡顿再测 P010。
 - 就绪批次 `NVMTL_WS_READY_BATCH=applevtd` 和相邻提交各自独立，共用 AppleVTD 与 WindowServer 的空闲、就绪提交条件。启用诊断采集后，驱动在首次接受及累计每 512 次时记录一次。界面显示采样时的进程累计次数和该条记录的批次深度（2 至 6）。
 - **NVK · 单个二值栅栏等待** 由自动优化组管理 `NVRM_EVENT_FENCE_SLEEP`，可在“配置条件与运行记录”中查看文件值、WindowServer 运行条件和本进程记录。旧版无显式设置时默认关闭，`applevtd` 要求检测到 AppleVTD 且进程为 WindowServer，也支持精确进程名。`NVRM_EVENT_WAIT=0` 会阻止调用。NVK 在图形队列上首次成功调用限时等待时记录一次。调用可能立即返回，性能影响需单独测量。
 - **GPU 与显示计数** 用四张卡片显示长等待与拷贝过期、两屏追加重试成功与受理、VBL 迟到与延后，以及显存预清零池命中与未命中。大号数字是最近采样区间的增量，下方是累计值。点击卡片打开对应明细，弹窗内可以切换组别。过期和跳过可能重叠，视频丢帧数请以播放器为准。
@@ -194,6 +195,8 @@ Under **System → WindowServer policies**, use **Automatic AppleVTD optimizatio
 Expand **Conditions and runtime records** to compare the saved configuration, the AppleVTD condition and a two-minute log sample. Only selected events are logged. Click **Refresh** to collect a new sample. An empty sample leaves runtime activity unconfirmed.
 
 The `NVMTL_WS_FOLLOWUP_SUBMIT=applevtd` policy requires AppleVTD, both `NVMTL_WS_IDLE_SUBMIT` and `NVMTL_WS_READY_SUBMIT` set to `WindowServer`, and synchronization settings that permit advance submission. Hover over **Unmatched** to inspect a blocking setting. With tracing enabled, the driver logs the first acceptance and each multiple of 1,024. **Adjacent submit accepted** requires a matching WindowServer event from the current plugin build.
+
+**System → WindowServer policies → Stutter troubleshooting** independently controls ready queue submission, single-surface handoff, and P010 active mapping retention. **Driver Default** removes that user override; **Off** writes `0`. Change one option at a time, apply, and log out and back in. Try ready queue submission first for desktop stutter, and P010 active sweep for 10-bit video stutter.
 
 The independent `NVMTL_WS_READY_BATCH=applevtd` policy shares the AppleVTD, idle and ready submission requirements. With tracing enabled, the driver records the first acceptance and each multiple of 512. The latest matching record shows the process total at that point and the depth of that batch (2–6).
 

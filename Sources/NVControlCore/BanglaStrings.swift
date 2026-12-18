@@ -10,6 +10,15 @@ public enum BanglaStrings {
     // MARK: - Interface
 
     static let interface: [String: String] = [
+        "Stutter troubleshooting": "ফ্রেমের ঝাঁকুনি নির্ণয়",
+        "Change one option at a time. Apply, then log out and back in.": "একবারে একটি বিকল্প বদলান। প্রয়োগ করে লগ আউট করুন, তারপর আবার লগ ইন করুন।",
+        "Reading driver settings": "ড্রাইভারের সেটিংস পড়া হচ্ছে",
+        "Not editable with the current driver or configuration.": "বর্তমান ড্রাইভার বা কনফিগারেশনে পরিবর্তন করা যায় না।",
+        "Configured value: {0}": "কনফিগারেশনের মান: {0}",
+        "Custom override": "ব্যবহারকারীর নিজস্ব মান",
+        "Also blocks adjacent submissions, ready batches and paired callbacks.": "এটি সংলগ্ন সাবমিশন, প্রস্তুত ব্যাচ এবং জোড়া কলব্যাকও বন্ধ করে।",
+        "Ready queue submission": "প্রস্তুত কিউ থেকে সাবমিশন",
+        "Single-surface handoff": "একক সারফেস হস্তান্তর",
         // System diagnostics
         "High-frequency logging may affect playback. Timings overlap.": "ঘন ঘন লগে প্লেব্যাক প্রভাবিত হতে পারে। সময়গুলো যোগ করবেন না।",
         "Counters only. Detailed timing adds logging overhead.": "শুধু কাউন্টার। বিস্তারিত সময় মাপলে অতিরিক্ত লগ তৈরি হয়।",

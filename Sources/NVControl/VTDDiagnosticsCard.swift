@@ -97,6 +97,8 @@ private struct WindowServerPolicyCard: View {
             VStack(alignment: .leading, spacing: 0) {
                 VTDGroupRow(viewModel: viewModel)
                 policyDivider
+                StutterTroubleshootingRows(viewModel: viewModel)
+                policyDivider
                 DisclosureGroup(l.t("Điều kiện và hoạt động", "Conditions and runtime records")) {
                     if let diagnostics = viewModel.vtd {
                         records(diagnostics)

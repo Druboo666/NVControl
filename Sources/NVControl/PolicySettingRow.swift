@@ -89,3 +89,85 @@ struct VTDGroupRow: View {
         }
     }
 }
+
+struct StutterTroubleshootingRows: View {
+    let viewModel: AppViewModel
+    private var l: L10n { viewModel.l10n }
+
+    var body: some View {
+        DisclosureGroup(l.t("Khắc phục giật hình", "Stutter troubleshooting")) {
+            VStack(alignment: .leading, spacing: 12) {
+                if let driver = viewModel.driver {
+                    let proposed = viewModel.currentPlan?.newConfText ?? viewModel.rawConfText
+                    ForEach(DriverCatalog.stutterControls) { descriptor in
+                        row(descriptor, driver: driver, proposed: proposed)
+                    }
+                    Text(l.t("Chỉ đổi một mục mỗi lần. Bấm Áp dụng rồi đăng xuất và đăng nhập lại.",
+                             "Change one option at a time. Apply, then log out and back in."))
+                        .foregroundStyle(NVTheme.textSecondary)
+                } else {
+                    Text(l.t("Đang đọc cấu hình trình điều khiển", "Reading driver settings"))
+                        .foregroundStyle(NVTheme.textSecondary)
+                }
+            }
+            .padding(.top, 10)
+        }
+        .tint(NVTheme.accent)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+    }
+
+    private func row(_ descriptor: SettingDescriptor, driver: DriverSettings, proposed: String) -> some View {
+        let id = descriptor.id
+        let draftOverride = viewModel.value(for: id)
+        let configured = driver.windowServerValue(id, in: proposed)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(title(id))
+                Spacer()
+                ProPillSelector(options: [("default", l.t("Mặc định trình điều khiển", "Driver Default")),
+                                           ("0", l.t("Tắt", "Off"))],
+                                selection: Binding(get: { draftOverride ?? "default" }, set: { option in
+                                    viewModel.setValue(option == "0" ? "0" : nil, for: id)
+                                }))
+                    .disabled(!viewModel.canEdit(id))
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(title(id))
+            }
+            if !driver.supportedIDs.contains(id) {
+                Text(l.t("Không thể chỉnh tùy chọn này cho trình điều khiển hoặc cấu hình hiện tại.",
+                         "Not editable with the current driver or configuration."))
+                    .foregroundStyle(NVTheme.textSecondary)
+            } else {
+                let value = configured.map { $0.isEmpty ? "\"\"" : $0 } ?? "—"
+                Text(l.t("Giá trị cấu hình: \(value)", "Configured value: \(value)"))
+                    .foregroundStyle(NVTheme.textSecondary)
+                if draftOverride != nil && draftOverride != "0" {
+                    Text(l.t("Ghi đè tùy chỉnh", "Custom override"))
+                        .foregroundStyle(NVTheme.warning)
+                }
+                if id == DriverCatalog.readySubmitKey && configured == "0" {
+                    Text(l.t("Tạm dừng lượt gửi liền kề, lô sẵn sàng và gọi lại ghép cặp.",
+                             "Also blocks adjacent submissions, ready batches and paired callbacks."))
+                        .foregroundStyle(NVTheme.textSecondary)
+                }
+                if id == VTDPolicy.sweep.rawValue,
+                   let blocker = descriptor.windowServerBlocker(in: proposed, driver: driver) {
+                    Text(l.policyRequirement(blocker)).foregroundStyle(NVTheme.textSecondary)
+                }
+            }
+        }
+        .help(descriptor.key)
+    }
+
+    private func title(_ id: String) -> String {
+        switch id {
+        case DriverCatalog.readySubmitKey:
+            l.t("Gửi trực tiếp khi hàng đợi sẵn sàng", "Ready queue submission")
+        case DriverCatalog.singleSurfaceKey:
+            l.t("Bàn giao một bề mặt", "Single-surface handoff")
+        default:
+            l.t("Giữ ánh xạ P010 đang hoạt động", "P010 active sweep")
+        }
+    }
+}

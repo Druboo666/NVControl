@@ -6,6 +6,15 @@ public enum ChineseStrings {
     // MARK: - Interface
 
     static let interface: [String: String] = [
+        "Stutter troubleshooting": "卡顿排查",
+        "Change one option at a time. Apply, then log out and back in.": "每次只改一项。点应用后注销，再重新登录。",
+        "Reading driver settings": "正在读取驱动设置",
+        "Not editable with the current driver or configuration.": "当前驱动或配置不允许编辑此项。",
+        "Configured value: {0}": "配置值：{0}",
+        "Custom override": "自定义覆盖",
+        "Also blocks adjacent submissions, ready batches and paired callbacks.": "关闭后，相邻提交、就绪批次和配对回调也不会生效。",
+        "Ready queue submission": "就绪队列直接提交",
+        "Single-surface handoff": "单表面快速交接",
         // System diagnostics
         "High-frequency logging may affect playback. Timings overlap.": "高频日志可能影响播放，重叠时长不能相加。",
         "Counters only. Detailed timing adds logging overhead.": "当前只读计数。详细计时会增加驱动日志开销。",
@@ -106,7 +115,7 @@ public enum ChineseStrings {
         "Adjacent submissions": "相邻提交",
         "Ready batches": "就绪批次提交",
         "Paired callbacks": "回调配对",
-        "P010 active sweep": "P010 主动清理",
+        "P010 active sweep": "P010 活跃映射保留",
         "Reading unavailable": "不可用",
         "Awaiting sample": "待采样",
         "Present": "支持",

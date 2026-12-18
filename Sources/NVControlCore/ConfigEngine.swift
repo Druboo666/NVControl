@@ -372,7 +372,8 @@ public enum ConfigEngine {
             case .confTopLevel:
                 value = confGetAny(from: confText, key: desc.key)
             }
-            if let value, !value.isEmpty || DriverCatalog.vtdGroup.contains(where: { $0.id == desc.id }) {
+            if let value, !value.isEmpty || DriverCatalog.vtdGroup.contains(where: { $0.id == desc.id }) ||
+                DriverCatalog.stutterControls.contains(where: { $0.id == desc.id }) {
                 map[desc.id] = value
             }
         }

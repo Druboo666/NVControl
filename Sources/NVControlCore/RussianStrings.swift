@@ -6,6 +6,15 @@ public enum RussianStrings {
     // MARK: - Interface
 
     static let interface: [String: String] = [
+        "Stutter troubleshooting": "Устранение рывков",
+        "Change one option at a time. Apply, then log out and back in.": "Меняйте по одному параметру. Примените изменения, затем выйдите из сеанса и войдите снова.",
+        "Reading driver settings": "Чтение настроек драйвера",
+        "Not editable with the current driver or configuration.": "Недоступно для изменения с текущим драйвером или конфигурацией.",
+        "Configured value: {0}": "Значение в конфигурации: {0}",
+        "Custom override": "Пользовательское переопределение",
+        "Also blocks adjacent submissions, ready batches and paired callbacks.": "Также отключает соседние отправки, готовые пакеты и парные обратные вызовы.",
+        "Ready queue submission": "Отправка из готовой очереди",
+        "Single-surface handoff": "Передача одной поверхности",
         // System diagnostics
         "High-frequency logging may affect playback. Timings overlap.": "Частое журналирование может влиять на видео. Замеры пересекаются.",
         "Counters only. Detailed timing adds logging overhead.": "Только счётчики. Подробные замеры увеличат нагрузку.",

@@ -15,9 +15,9 @@ final class WindowServerPolicyTests: XCTestCase {
         return device
     }
 
-    private func settings(_ conf: String?, matched: Bool = true) -> DriverSettings {
+    private func settings(_ conf: String?, matched: Bool = true, desktop: Set<String> = DriverCatalog.desktopTroubleshootingKeys) -> DriverSettings {
         DriverSettings(conf: conf, bootArgs: nil,
-                       keys: Set(VTDPolicy.allCases.map(\.rawValue) + ["dual-pool-ring", "applevtd", DriverSettings.reservedTail]),
+                       keys: Set(VTDPolicy.allCases.map(\.rawValue) + ["dual-pool-ring", "applevtd", DriverSettings.reservedTail]).union(desktop),
                        gpu: matched ? gpu : GpuHardwareInfo(), metalInstalled: true,
                        nvkFenceSupported: true, nvkAppleVTD: true)
     }
@@ -29,14 +29,15 @@ final class WindowServerPolicyTests: XCTestCase {
     func testAllPolicyModesUseTheReviewedUserBlockOnly() throws {
         let initial = "# vendor\n\(start)\nNVMTL_CUSTOM=untouched\n\(end)\n"
         let policies = DriverCatalog.windowServer
-        XCTAssertEqual(policies.count, 9)
-        XCTAssertEqual(Set(policies.map(\.id)), Set(VTDPolicy.allCases.map(\.rawValue) + [fence, DriverSettings.reservedTail]))
+        XCTAssertEqual(policies.count, 11)
+        XCTAssertEqual(Set(policies.map(\.id)), Set(VTDPolicy.allCases.map(\.rawValue) + [fence, DriverSettings.reservedTail]).union(DriverCatalog.desktopTroubleshootingKeys))
         for descriptor in policies {
             let id = descriptor.id
             XCTAssertEqual(DriverCatalog.byId[id], descriptor)
             XCTAssertEqual(descriptor.storage, .confUserBlock)
             XCTAssertEqual(descriptor.effect, .relogin)
-            let modes = id == sweep ? ["0", "1"] : id == fence ? ["0", "applevtd", "WindowServer"] : ["0", "applevtd"]
+            let modes = DriverCatalog.desktopTroubleshootingKeys.contains(id) ? ["0"] :
+                id == sweep ? ["0", "1"] : id == fence ? ["0", "applevtd", "WindowServer"] : ["0", "applevtd"]
             for mode in modes {
                 let staged = try plan([id: mode], initial)
                 XCTAssertTrue(settings(initial).permits(staged), id)
@@ -54,6 +55,35 @@ final class WindowServerPolicyTests: XCTestCase {
             }
             XCTAssertThrowsError(try plan([id: "applevtd\nNVMTL_UNKNOWN=1"], initial))
             XCTAssertThrowsError(try plan([id: id == sweep ? "applevtd" : "1"], initial))
+        }
+    }
+
+    func testStutterControlsStayIndependentOfAppleVTDAndPreserveDriverDefaults() throws {
+        let ready = DriverCatalog.readySubmitKey
+        let single = DriverCatalog.singleSurfaceKey
+        let stock = "\(ready)=WindowServer\n\(single)=WindowServer\n\(sweep)=1\n\(start)\nNVMTL_CUSTOM=keep\n\(end)\n"
+        XCTAssertEqual(DriverCatalog.stutterControls.map(\.id), [ready, single, sweep])
+        let driver = settings(stock)
+        XCTAssertTrue(Set([ready, single, sweep]).isDisjoint(with: driver.groupIDs))
+        XCTAssertFalse(settings(stock, desktop: [single]).supportedIDs.contains(ready))
+        XCTAssertFalse(settings(stock + "\(ready)=WindowServer\n").supportedIDs.contains(ready))
+        let automatic = driver.vtdOverrides(automatic: true)
+        XCTAssertTrue(Set([ready, single, sweep]).isDisjoint(with: automatic.keys))
+        for key in [ready, single, sweep] {
+            let off = try plan([key: "0"], stock)
+            let changed = try XCTUnwrap(off.newConfText)
+            XCTAssertEqual(off.changes.map(\.id), [key])
+            let updated = settings(changed)
+            XCTAssertEqual(updated.configured[key], "0")
+            XCTAssertEqual(updated.inherited[key], driver.configured[key])
+            for other in [ready, single, sweep] where other != key {
+                XCTAssertEqual(updated.configured[other], driver.configured[other])
+                XCTAssertNil(updated.overrides[other])
+            }
+            XCTAssertEqual(try plan([key: nil], changed).newConfText, stock)
+            let empty = ConfigEngine.confSetUserBlock(in: stock, key: key, value: "")
+            XCTAssertEqual(settings(empty).overrides[key], "")
+            XCTAssertEqual(try plan([key: nil], empty).newConfText, stock)
         }
     }
 
@@ -192,6 +222,13 @@ final class WindowServerPolicyTests: XCTestCase {
         XCTAssertEqual(read().supportedIDs, [batch])
         try write(DriverSettings.nvk, "\(peer)\0\(fence)\0applevtd\0")
         XCTAssertEqual(read().supportedIDs, [batch, fence])
+        let ready = DriverCatalog.readySubmitKey
+        let single = DriverCatalog.singleSurfaceKey
+        try write(DriverSettings.nvk, "\(fence)\0applevtd\0\(single)\0")
+        try write(DriverSettings.metal, "\(batch)\0applevtd\0\(ready)\0\(sweep)\0dual-pool-ring\0")
+        XCTAssertEqual(read().supportedIDs, [batch, fence, ready, sweep])
+        try write(DriverSettings.metal, "\(batch)\0applevtd\0\(ready)\0\(single)\0\(sweep)\0dual-pool-ring\0")
+        XCTAssertEqual(read().supportedIDs, [batch, fence, ready, single, sweep])
         let change = try plan([batch:"0"], "")
         XCTAssertFalse(settings(nil).permits(change))
         XCTAssertFalse(settings("", matched:false).permits(change))
