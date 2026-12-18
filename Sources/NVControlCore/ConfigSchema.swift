@@ -464,6 +464,17 @@ public enum DriverCatalog {
             defaultDescription: "Burst"
         ),
         SettingDescriptor(
+            id: "nvenc-dynamic-boost",
+            group: .performance,
+            title: "Dynamic H.264 Encode Boost",
+            subtitle: "Boost only while hardware H.264 encoding is active. Releases automatically when encoding stops. Requires a compatible driver.",
+            storage: .confUserBlock,
+            key: "NVMTL_NVENC_DYNAMIC_BOOST",
+            kind: .toggle,
+            effect: .relaunchApp,
+            defaultDescription: "Off"
+        ),
+        SettingDescriptor(
             id: "vram-headroom",
             group: .performance,
             title: "WindowServer VRAM Headroom",

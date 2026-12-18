@@ -832,6 +832,8 @@ public enum RussianStrings {
         "Expose Metal 4 family & command queue support on macOS 26 Tahoe; turn Off if a specific app fails on Metal 4.": "Включить семейство и очереди команд Metal 4 в macOS 26 Tahoe. Отключите при сбоях приложений с Metal 4.",
 
         // NVK engine and power
+        "Dynamic H.264 Encode Boost": "Динамическое ускорение кодирования H.264",
+        "Boost only while hardware H.264 encoding is active. Releases automatically when encoding stops. Requires a compatible driver.": "Частота повышается только во время аппаратного кодирования H.264 и автоматически снижается после его остановки. Требуется совместимый драйвер.",
         "GPU Clock Boost Policy (NVRM_610_BOOST)": "Режим повышения частоты GPU (NVRM_610_BOOST)",
         "Control when NVK boosts GPU clocks: Apps avoids keeping WindowServer at high clocks.": "Определяет, когда NVK повышает частоту GPU. В режиме «Приложения» WindowServer не удерживает высокие частоты.",
         "WindowServer VRAM Headroom": "Резерв VRAM для WindowServer",

@@ -3,6 +3,10 @@ import Foundation
 /// Keep the configuration on disk separate from the editable overrides. A missing
 /// source is different from a readable file with no overrides.
 public struct DriverSettings: Sendable {
+    static let dynamicEncodeKey = "NVMTL_NVENC_DYNAMIC_BOOST"
+    static let dynamicEncodeMarker = "NVMTL_NVENC_DYNAMIC_BOOST_ABI_V1"
+    static let dynamicEncodeCompanion = "/Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS/libnvenc_dynamic_boost.dylib"
+
     static let metal = "/Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS/NVMTLDriver"
     static let nvk = "/Library/GPUBundles/nvmtl/libvulkan_nouveau.dylib"
     private static let kexts = ["NVRM", "NVAccel", "NVRMFB"].map { "/Library/Extensions/\($0).kext/Contents/MacOS/\($0)" }
@@ -14,7 +18,7 @@ public struct DriverSettings: Sendable {
     private let fileDates: [Date?]
 
     private static func modificationDates(root: String) -> [Date?] {
-        let paths = [DriverCatalog.confPath, metal, nvk, zink, SystemAccess.zinkCglBridgePath,
+        let paths = [DriverCatalog.confPath, metal, dynamicEncodeCompanion, nvk, zink, SystemAccess.zinkCglBridgePath,
                      SystemAccess.versionPath, SystemAccess.dlssRootPath + "/snippets",
                      SystemAccess.dlssRootPath + "/ngx", NullMothGameModeStatus.daemonPlistPath,
                      NullMothGameModeStatus.indicatorPlistPath] + kexts
@@ -102,6 +106,10 @@ public struct DriverSettings: Sendable {
             guard (boot ? bootArgs : conf) != nil, keys.contains(d.key) else { continue }
             switch d.id {
             case "gpu-boost" where !canWriteBoost: continue
+            case "nvenc-dynamic-boost":
+                guard metalInstalled, gpu.architecture == .ampere, gpu.nvrmRegistryID != nil,
+                      keys.contains(Self.dynamicEncodeMarker),
+                      Self.canOverrideBoost(in: text, key: Self.dynamicEncodeKey) else { continue }
             case "dlss", "dlss-preset", "dlss-rr", "dlss-fg":
                 guard gpu.metalDetected, gpu.hasTensorCores, gpu.dlssInstalled else { continue }
                 if d.id == "dlss-rr" && !gpu.dlssHasRayReconstruction { continue }
@@ -120,7 +128,7 @@ public struct DriverSettings: Sendable {
 
     // NVMTL applies the last assignment. A later line outside our block
     // would silently override the value staged by the user.
-    static func canOverrideBoost(in text: String) -> Bool {
+    static func canOverrideBoost(in text: String, key: String = "NVRM_610_BOOST") -> Bool {
         var inside = false
         var ended = false
         for raw in text.components(separatedBy: "\n") {
@@ -133,7 +141,7 @@ public struct DriverSettings: Sendable {
                 inside = false
                 ended = true
             } else if ended, let eq = line.firstIndex(of: "="),
-                      line[..<eq].trimmingCharacters(in: .whitespaces) == "NVRM_610_BOOST" {
+                      line[..<eq].trimmingCharacters(in: .whitespaces) == key {
                 return false
             }
         }
@@ -199,6 +207,13 @@ public struct DriverSettings: Sendable {
             let policyKeys = Set(VTDPolicy.allCases.map(\.rawValue)).union(DriverCatalog.desktopTroubleshootingKeys)
             probe(metal, configKeys.union(policyKeys).union(["nvmultigpu", "applevtd", "dual-pool-ring",
                                                              vtdAutoMarker, reservedTail, NVKFenceDiagnostics.key]))
+            let contract: Set<String> = [dynamicEncodeKey, dynamicEncodeMarker]
+            if let data = try? Data(contentsOf: URL(fileURLWithPath: root + metal), options: .mappedIfSafe),
+               let companion = try? Data(contentsOf: URL(fileURLWithPath: root + dynamicEncodeCompanion), options: .mappedIfSafe),
+               recognizedKeys(in: data, candidates: contract, standalone: true) == contract,
+               recognizedKeys(in: companion, candidates: [dynamicEncodeMarker], standalone: true).contains(dynamicEncodeMarker) {
+                keys.insert(dynamicEncodeMarker)
+            }
         }
         let boostKey = "NVRM_610_BOOST"
         var fenceSupported: Bool?
@@ -236,7 +251,13 @@ public struct DriverSettings: Sendable {
     }
 
     public func permits(_ plan: ApplyPlan) -> Bool {
-        plan.changes.allSatisfy { supportedIDs.contains($0.id) }
+        guard plan.changes.allSatisfy({ supportedIDs.contains($0.id) }) else { return false }
+        guard supportedIDs.contains("nvenc-dynamic-boost"),
+              plan.changes.contains(where: { $0.id == "nvenc-dynamic-boost" || $0.id == "gpu-boost" }),
+              let resultingConf = plan.newConfText ?? conf,
+              ConfigEngine.confGetAny(from: resultingConf, key: Self.dynamicEncodeKey) == "1" else { return true }
+        let graphical = ConfigEngine.confGetAny(from: resultingConf, key: "NVRM_610_BOOST")
+        return graphical == "0" || graphical == "apps"
     }
 
     public func stillMatches(_ other: DriverSettings, for plan: ApplyPlan) -> Bool {
