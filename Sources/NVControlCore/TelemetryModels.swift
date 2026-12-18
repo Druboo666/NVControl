@@ -496,7 +496,23 @@ public struct TelemetrySample: Identifiable, Sendable {
 }
 
 public enum TelemetryParsers {
-    public static func parseSmiOutput(_ text: String) -> SmiSnapshot {
+    public enum SmiPStateEncoding: Sendable {
+        case stateIndex
+        case legacyRUSDBitmask
+
+        fileprivate func decode(_ token: String) -> String? {
+            guard token.first == "P", let value = UInt32(token.dropFirst()) else { return nil }
+            switch self {
+            case .stateIndex:
+                return value <= 15 ? "P\(value)" : nil
+            case .legacyRUSDBitmask:
+                guard value <= 0x8000, value.nonzeroBitCount == 1 else { return nil }
+                return "P\(value.trailingZeroBitCount)"
+            }
+        }
+    }
+
+    public static func parseSmiOutput(_ text: String, pstateEncoding: SmiPStateEncoding = .stateIndex) -> SmiSnapshot {
         var snap = SmiSnapshot()
         for rawLine in text.split(separator: "\n") {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
@@ -526,7 +542,7 @@ public enum TelemetryParsers {
             case "clock_mhz_sm":
                 if let v = Double(parts[1]) { snap.smClockMHz = Int(v.rounded()) }
             case "pstate":
-                if parts[1] != "n/a" { snap.pstate = parts[1]; snap.available = true }
+                if let state = pstateEncoding.decode(parts[1]) { snap.pstate = state; snap.available = true }
             case "util_gpu_pct":
                 if let v = Int(parts[1]) { snap.gpuUtilPct = v; snap.available = true }
             case "util_memory_pct":

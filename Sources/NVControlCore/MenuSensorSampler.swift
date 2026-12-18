@@ -96,7 +96,7 @@ public struct MenuSensorSampler: Sendable {
         } else if single, !acceptsRegistryID, let helper {
             let report = await SystemAccess.runProcess(executable: helper, arguments: ["0"], timeoutSeconds: 4.5)
             if report.exitCode == 0 {
-                let fresh = TelemetryParsers.parseSmiOutput(report.stdout)
+                let fresh = TelemetryParsers.parseSmiOutput(report.stdout, pstateEncoding: .legacyRUSDBitmask)
                 if fresh.available { sensors.sample = fresh.merged(withFallback: sensors.sample) }
             }
         } else {
