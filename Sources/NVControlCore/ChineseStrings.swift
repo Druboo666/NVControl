@@ -865,6 +865,8 @@ public enum ChineseStrings {
         "Expose Metal 4 family & command queue support on macOS 26 Tahoe; turn Off if a specific app fails on Metal 4.": "在 macOS 26 上启用 Metal 4 family 与 command queue；个别应用异常时可设为 0。",
 
         // NVK engine and power
+        "Dynamic H.264 Encode Boost": "H.264 硬编动态升频",
+        "Boost only while hardware H.264 encoding is active. Releases automatically when encoding stops. Requires a compatible driver.": "仅在 H.264 硬编码运行时升频，停止后自动释放。需要兼容的驱动。",
         "GPU Clock Boost Policy (NVRM_610_BOOST)": "GPU 升频策略（NVRM_610_BOOST）",
         "Control when NVK boosts GPU clocks: Apps avoids keeping WindowServer at high clocks.": "选择 GPU 升频模式；“仅应用”可避免 WindowServer 长时间高频发热。",
         "WindowServer VRAM Headroom": "为 WindowServer 预留 VRAM",

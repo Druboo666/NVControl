@@ -244,7 +244,7 @@ struct PerformanceView: View {
     }
 
     private var engineSettings: [SettingDescriptor] {
-        descriptors(["gpu-boost", "maxpower-mw", "event-wait", "nvk-zcull", "nvk-depth-compr", "nvk-transfer-queue", "game-priority", "game-lower-bg"])
+        descriptors(["gpu-boost", "nvenc-dynamic-boost", "maxpower-mw", "event-wait", "nvk-zcull", "nvk-depth-compr", "nvk-transfer-queue", "game-priority", "game-lower-bg"])
     }
 
     private var dlssRtSettings: [SettingDescriptor] {

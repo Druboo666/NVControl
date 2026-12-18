@@ -122,6 +122,62 @@ final class DriverSettingsTests: XCTestCase {
         XCTAssertFalse(inspect(DriverCatalog.blockStart).supportedIDs.contains("gpu-boost"))
     }
 
+    func testDynamicEncodeBoostRequiresMatchingMetalCapabilityAndGPU() throws {
+        let id = "nvenc-dynamic-boost"
+        let key = DriverSettings.dynamicEncodeKey
+        let marker = DriverSettings.dynamicEncodeMarker
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        var ampere = GpuHardwareInfo()
+        ampere.architecture = .ampere
+        ampere.nvrmRegistryID = 101
+        func write(_ path: String, _ text: String, to base: URL) throws {
+            let url = base.appendingPathComponent(path)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: url)
+        }
+        func inspect(metal: [String], nvk: [String] = [], companion: [String]? = nil, config: String, gpu: GpuHardwareInfo) throws -> DriverSettings {
+            let base = root.appendingPathComponent(UUID().uuidString)
+            try write(DriverSettings.metal, metal.joined(separator: "\0") + "\0", to: base)
+            try write(DriverSettings.nvk, nvk.joined(separator: "\0") + "\0", to: base)
+            if let companion {
+                try write(DriverSettings.dynamicEncodeCompanion, companion.joined(separator: "\0") + "\0", to: base)
+            }
+            try write(DriverCatalog.confPath, config, to: base)
+            return DriverSettings.inspect(gpu: gpu, bootArgs: "", root: base.path)
+        }
+        let original = "NVRM_610_BOOST=0\n"
+        let plan = try ConfigEngine.buildPlan(desiredValues: [id: "1"], currentConfText: original, currentBootArgs: "")
+        let old = try inspect(metal: [], config: original + "\(key)=1\n", gpu: ampere)
+        XCTAssertFalse(old.supportedIDs.contains(id))
+        XCTAssertFalse(old.permits(plan))
+        XCTAssertFalse(try inspect(metal: [key], config: original, gpu: ampere).supportedIDs.contains(id))
+        XCTAssertFalse(try inspect(metal: [], nvk: [key, marker], config: original, gpu: ampere).supportedIDs.contains(id))
+        XCTAssertFalse(try inspect(metal: [key, marker], companion: [marker], config: original, gpu: GpuHardwareInfo()).supportedIDs.contains(id))
+        var ada = ampere
+        ada.architecture = .ada
+        XCTAssertFalse(try inspect(metal: [key, marker], companion: [marker], config: original, gpu: ada).supportedIDs.contains(id))
+        XCTAssertFalse(try inspect(metal: [key, marker], config: original, gpu: ampere).supportedIDs.contains(id))
+        XCTAssertFalse(try inspect(metal: [key, marker], companion: [key], config: original, gpu: ampere).supportedIDs.contains(id))
+        let enabled = try inspect(metal: [key, marker], companion: [marker], config: original, gpu: ampere)
+        XCTAssertTrue(enabled.supportedIDs.contains(id))
+        XCTAssertTrue(enabled.permits(plan))
+        let applied = try XCTUnwrap(plan.newConfText)
+        XCTAssertEqual(ConfigEngine.confGetAny(from: applied, key: "NVRM_610_BOOST"), "0")
+        XCTAssertTrue(try inspect(metal: [key, marker], companion: [marker], config: applied, gpu: ampere).verifies(plan))
+        XCTAssertFalse(try inspect(metal: [key, marker], companion: [marker], config: applied + "\(key)=0\n", gpu: ampere).permits(plan))
+        for graphics in ["hold", "1", ""] {
+            let config = graphics.isEmpty ? "" : "NVRM_610_BOOST=\(graphics)\n"
+            let caps = [key, marker, "NVRM_610_BOOST"]
+            let driver = try inspect(metal: caps, companion: [marker], config: config, gpu: ampere)
+            let unsafe = try ConfigEngine.buildPlan(desiredValues: [id: "1"], currentConfText: config, currentBootArgs: "")
+            XCTAssertFalse(driver.permits(unsafe))
+            let safe = try ConfigEngine.buildPlan(desiredValues: [id: "1", "gpu-boost": "0"], currentConfText: config, currentBootArgs: "")
+            XCTAssertTrue(driver.permits(safe))
+        }
+    }
+
     func testGPUBoostRequiresEvidenceFromDriverBinary() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
