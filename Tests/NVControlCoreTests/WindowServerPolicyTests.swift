@@ -36,7 +36,7 @@ final class WindowServerPolicyTests: XCTestCase {
             XCTAssertEqual(DriverCatalog.byId[id], descriptor)
             XCTAssertEqual(descriptor.storage, .confUserBlock)
             XCTAssertEqual(descriptor.effect, .relogin)
-            let modes = DriverCatalog.desktopTroubleshootingKeys.contains(id) ? ["0"] :
+            let modes = DriverCatalog.desktopTroubleshootingKeys.contains(id) ? ["0", "WindowServer"] :
                 id == sweep ? ["0", "1"] : id == fence ? ["0", "applevtd", "WindowServer"] : ["0", "applevtd"]
             for mode in modes {
                 let staged = try plan([id: mode], initial)
@@ -70,6 +70,14 @@ final class WindowServerPolicyTests: XCTestCase {
         let automatic = driver.vtdOverrides(automatic: true)
         XCTAssertTrue(Set([ready, single, sweep]).isDisjoint(with: automatic.keys))
         for key in [ready, single, sweep] {
+            let on = try XCTUnwrap(DriverCatalog.troubleshootingEnabledValue(for: key))
+            XCTAssertEqual(on, key == sweep ? "1" : "WindowServer")
+            let enabled = try plan([key: on], stock)
+            XCTAssertEqual(enabled.changes.map(\.id), [key])
+            XCTAssertEqual(settings(enabled.newConfText).overrides[key], on)
+            XCTAssertTrue(enabled.needsRelogin)
+            XCTAssertFalse(enabled.needsReboot)
+            XCTAssertNil(enabled.newBootArgs)
             let off = try plan([key: "0"], stock)
             let changed = try XCTUnwrap(off.newConfText)
             XCTAssertEqual(off.changes.map(\.id), [key])

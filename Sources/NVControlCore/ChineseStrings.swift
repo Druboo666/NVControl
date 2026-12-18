@@ -15,6 +15,10 @@ public enum ChineseStrings {
         "Also blocks adjacent submissions, ready batches and paired callbacks.": "关闭后，相邻提交、就绪批次和配对回调也不会生效。",
         "Ready queue submission": "就绪队列直接提交",
         "Single-surface handoff": "单表面快速交接",
+        "Applies after saving and logging back in. No reboot required.": "保存后注销并重新登录生效，无需重启整机。",
+        "Let WindowServer submit eligible work directly behind already-submitted work. Turn off to test desktop stutter; idle submission is unchanged.": "允许 WindowServer 在前序任务已提交时直接提交符合条件的工作。关闭可排查桌面卡顿，不影响空闲队列提交。",
+        "Use the fast handoff for a single eligible IOSurface. Turn off to use the general surface handoff path.": "单个符合条件的 IOSurface 使用快速交接。关闭后改用通用表面交接路径。",
+        "Keep active P010 mappings reusable during 10-bit video playback. Turning this off does not disable asynchronous P010 upload.": "播放 10 位视频时保留活跃的 P010 映射以便复用。关闭不会停用 P010 异步上传。",
         // System diagnostics
         "High-frequency logging may affect playback. Timings overlap.": "高频日志可能影响播放，重叠时长不能相加。",
         "Counters only. Detailed timing adds logging overhead.": "当前只读计数。详细计时会增加驱动日志开销。",

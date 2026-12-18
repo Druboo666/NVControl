@@ -19,6 +19,10 @@ public enum BanglaStrings {
         "Also blocks adjacent submissions, ready batches and paired callbacks.": "এটি সংলগ্ন সাবমিশন, প্রস্তুত ব্যাচ এবং জোড়া কলব্যাকও বন্ধ করে।",
         "Ready queue submission": "প্রস্তুত কিউ থেকে সাবমিশন",
         "Single-surface handoff": "একক সারফেস হস্তান্তর",
+        "Applies after saving and logging back in. No reboot required.": "সংরক্ষণ করে আবার লগ ইন করলে কার্যকর হবে। রিবুটের প্রয়োজন নেই।",
+        "Let WindowServer submit eligible work directly behind already-submitted work. Turn off to test desktop stutter; idle submission is unchanged.": "আগেই জমা দেওয়া কাজের পর যোগ্য কাজ WindowServer সরাসরি জমা দিতে পারে। ডেস্কটপের ঝাঁকুনি যাচাই করতে বন্ধ করুন; খালি কিউতে সাবমিশন অপরিবর্তিত থাকবে।",
+        "Use the fast handoff for a single eligible IOSurface. Turn off to use the general surface handoff path.": "যোগ্য একটি IOSurface দ্রুত হস্তান্তর করে। বন্ধ করলে সাধারণ সারফেস হস্তান্তর পদ্ধতি ব্যবহার হয়।",
+        "Keep active P010 mappings reusable during 10-bit video playback. Turning this off does not disable asynchronous P010 upload.": "১০-বিট ভিডিও চলার সময় সক্রিয় P010 ম্যাপিং পুনর্ব্যবহারের জন্য রাখে। বন্ধ করলে অ্যাসিঙ্ক্রোনাস P010 আপলোড বন্ধ হয় না।",
         // System diagnostics
         "High-frequency logging may affect playback. Timings overlap.": "ঘন ঘন লগে প্লেব্যাক প্রভাবিত হতে পারে। সময়গুলো যোগ করবেন না।",
         "Counters only. Detailed timing adds logging overhead.": "শুধু কাউন্টার। বিস্তারিত সময় মাপলে অতিরিক্ত লগ তৈরি হয়।",
