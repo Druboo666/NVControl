@@ -131,6 +131,7 @@ final class DriverSettingsTests: XCTestCase {
         defer { try? fm.removeItem(at: root) }
         var ampere = GpuHardwareInfo()
         ampere.architecture = .ampere
+        ampere.name = "NVIDIA GeForce RTX 3080 (NVMTL over NVIDIA GeForce RTX 3080 (NVK GA102-A))"
         ampere.nvrmRegistryID = 101
         func write(_ path: String, _ text: String, to base: URL) throws {
             let url = base.appendingPathComponent(path)
@@ -155,6 +156,9 @@ final class DriverSettingsTests: XCTestCase {
         XCTAssertFalse(try inspect(metal: [key], config: original, gpu: ampere).supportedIDs.contains(id))
         XCTAssertFalse(try inspect(metal: [], nvk: [key, marker], config: original, gpu: ampere).supportedIDs.contains(id))
         XCTAssertFalse(try inspect(metal: [key, marker], companion: [marker], config: original, gpu: GpuHardwareInfo()).supportedIDs.contains(id))
+        var otherAmpere = ampere
+        otherAmpere.name = "NVIDIA GeForce RTX 3070 (NVK GA104-A)"
+        XCTAssertFalse(try inspect(metal: [key, marker], companion: [marker], config: original, gpu: otherAmpere).supportedIDs.contains(id))
         var ada = ampere
         ada.architecture = .ada
         XCTAssertFalse(try inspect(metal: [key, marker], companion: [marker], config: original, gpu: ada).supportedIDs.contains(id))
