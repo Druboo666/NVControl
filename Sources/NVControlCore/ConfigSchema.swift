@@ -905,11 +905,16 @@ public enum DriverCatalog {
     public static let singleSurfaceKey = "NVMTL_WS_SINGLE_SURFACE"
     public static let desktopTroubleshootingKeys: Set<String> = [readySubmitKey, singleSurfaceKey]
 
+    public static func troubleshootingEnabledValue(for key: String) -> String? {
+        if desktopTroubleshootingKeys.contains(key) { return "WindowServer" }
+        return key == VTDPolicy.sweep.rawValue ? "1" : nil
+    }
+
     public static let windowServer: [SettingDescriptor] = {
         let off = EnumOption(value: "0", label: "Off")
         let vtd = EnumOption(value: "applevtd", label: "AppleVTD")
-        func setting(_ key: String, _ title: String, _ modes: [EnumOption]) -> SettingDescriptor {
-            SettingDescriptor(id: key, group: .performance, title: title, subtitle: key,
+        func setting(_ key: String, _ title: String, _ modes: [EnumOption], description: String? = nil) -> SettingDescriptor {
+            SettingDescriptor(id: key, group: .performance, title: title, subtitle: description ?? key,
                               storage: .confUserBlock, key: key, kind: .choice([off] + modes), effect: .relogin)
         }
         let metal = VTDPolicy.allCases.map { policy in
@@ -922,13 +927,19 @@ public enum DriverCatalog {
             case .peer: "Paired callbacks"
             case .sweep: "P010 active sweep"
             }
-            return setting(policy.rawValue, title, policy == .sweep ? [EnumOption(value: "1", label: "On")] : [vtd])
+            if policy == .sweep {
+                return setting(policy.rawValue, title, [EnumOption(value: "1", label: "On")],
+                               description: "Keep active P010 mappings reusable during 10-bit video playback. Turning this off does not disable asynchronous P010 upload.")
+            }
+            return setting(policy.rawValue, title, [vtd])
         }
         return metal + [setting(DriverSettings.reservedTail, "Reserved tail submission", [vtd]),
                         setting(NVKFenceDiagnostics.key, "NVK · Single binary fence wait",
                                 [vtd, EnumOption(value: "WindowServer", label: "WindowServer")]),
-                        setting(readySubmitKey, "Ready queue submission", []),
-                        setting(singleSurfaceKey, "Single-surface handoff", [])]
+                        setting(readySubmitKey, "Ready queue submission", [EnumOption(value: "WindowServer", label: "On")],
+                                description: "Let WindowServer submit eligible work directly behind already-submitted work. Turn off to test desktop stutter; idle submission is unchanged."),
+                        setting(singleSurfaceKey, "Single-surface handoff", [EnumOption(value: "WindowServer", label: "On")],
+                                description: "Use the fast handoff for a single eligible IOSurface. Turn off to use the general surface handoff path.")]
     }()
 
     public static let stutterControls: [SettingDescriptor] = [readySubmitKey, singleSurfaceKey, VTDPolicy.sweep.rawValue]

@@ -95,67 +95,85 @@ struct StutterTroubleshootingRows: View {
     private var l: L10n { viewModel.l10n }
 
     var body: some View {
-        DisclosureGroup(l.t("Khắc phục giật hình", "Stutter troubleshooting")) {
-            VStack(alignment: .leading, spacing: 12) {
-                if let driver = viewModel.driver {
-                    let proposed = viewModel.currentPlan?.newConfText ?? viewModel.rawConfText
-                    ForEach(DriverCatalog.stutterControls) { descriptor in
-                        row(descriptor, driver: driver, proposed: proposed)
-                    }
-                    Text(l.t("Chỉ đổi một mục mỗi lần. Bấm Áp dụng rồi đăng xuất và đăng nhập lại.",
-                             "Change one option at a time. Apply, then log out and back in."))
-                        .foregroundStyle(NVTheme.textSecondary)
-                } else {
-                    Text(l.t("Đang đọc cấu hình trình điều khiển", "Reading driver settings"))
-                        .foregroundStyle(NVTheme.textSecondary)
+        VStack(alignment: .leading, spacing: 12) {
+            Text(l.t("Khắc phục giật hình", "Stutter troubleshooting"))
+                .font(.system(size: 13, weight: .semibold))
+            Text(l.t("Chỉ đổi một mục mỗi lần. Bấm Áp dụng rồi đăng xuất và đăng nhập lại.",
+                     "Change one option at a time. Apply, then log out and back in."))
+                .foregroundStyle(NVTheme.textSecondary)
+            if let driver = viewModel.driver {
+                let proposed = viewModel.currentPlan?.newConfText ?? viewModel.rawConfText
+                ForEach(DriverCatalog.stutterControls) { descriptor in
+                    Rectangle().fill(NVTheme.hairline).frame(height: 1)
+                    row(descriptor, driver: driver, proposed: proposed)
                 }
+            } else {
+                Text(l.t("Đang đọc cấu hình trình điều khiển", "Reading driver settings"))
+                    .foregroundStyle(NVTheme.textSecondary)
             }
-            .padding(.top, 10)
         }
-        .tint(NVTheme.accent)
         .padding(.horizontal, 16)
-        .padding(.vertical, 11)
+        .padding(.vertical, 12)
     }
 
     private func row(_ descriptor: SettingDescriptor, driver: DriverSettings, proposed: String) -> some View {
         let id = descriptor.id
         let draftOverride = viewModel.value(for: id)
         let configured = driver.windowServerValue(id, in: proposed)
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
+        let enabledValue = DriverCatalog.troubleshootingEnabledValue(for: id)
+        let editable = viewModel.canEdit(id) && enabledValue != nil
+        return HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(title(id))
-                Spacer()
-                ProPillSelector(options: [("default", l.t("Mặc định trình điều khiển", "Driver Default")),
-                                           ("0", l.t("Tắt", "Off"))],
-                                selection: Binding(get: { draftOverride ?? "default" }, set: { option in
-                                    viewModel.setValue(option == "0" ? "0" : nil, for: id)
-                                }))
-                    .disabled(!viewModel.canEdit(id))
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel(title(id))
-            }
-            if !driver.supportedIDs.contains(id) {
-                Text(l.t("Không thể chỉnh tùy chọn này cho trình điều khiển hoặc cấu hình hiện tại.",
-                         "Not editable with the current driver or configuration."))
+                    .font(.system(size: 13, weight: .medium))
+                Text(description(id))
+                    .font(.system(size: 11.5))
                     .foregroundStyle(NVTheme.textSecondary)
-            } else {
-                let value = configured.map { $0.isEmpty ? "\"\"" : $0 } ?? "—"
-                Text(l.t("Giá trị cấu hình: \(value)", "Configured value: \(value)"))
+                    .fixedSize(horizontal: false, vertical: true)
+                Label(l.t("Có hiệu lực sau khi áp dụng và đăng nhập lại. Không cần khởi động lại.",
+                          "Applies after saving and logging back in. No reboot required."), systemImage: "person.crop.circle")
+                    .font(.system(size: 11))
                     .foregroundStyle(NVTheme.textSecondary)
-                if draftOverride != nil && draftOverride != "0" {
-                    Text(l.t("Ghi đè tùy chỉnh", "Custom override"))
-                        .foregroundStyle(NVTheme.warning)
-                }
-                if id == DriverCatalog.readySubmitKey && configured == "0" {
-                    Text(l.t("Tạm dừng lượt gửi liền kề, lô sẵn sàng và gọi lại ghép cặp.",
-                             "Also blocks adjacent submissions, ready batches and paired callbacks."))
+                if !driver.supportedIDs.contains(id) {
+                    Text(l.t("Không thể chỉnh tùy chọn này cho trình điều khiển hoặc cấu hình hiện tại.",
+                             "Not editable with the current driver or configuration."))
                         .foregroundStyle(NVTheme.textSecondary)
-                }
-                if id == VTDPolicy.sweep.rawValue,
-                   let blocker = descriptor.windowServerBlocker(in: proposed, driver: driver) {
-                    Text(l.policyRequirement(blocker)).foregroundStyle(NVTheme.textSecondary)
+                } else {
+                    let value = configured.map { $0.isEmpty ? "\"\"" : $0 } ?? "—"
+                    Text(l.t("Giá trị cấu hình: \(value)", "Configured value: \(value)"))
+                        .foregroundStyle(NVTheme.textSecondary)
+                    if id == DriverCatalog.readySubmitKey && configured == "0" {
+                        Text(l.t("Tạm dừng lượt gửi liền kề, lô sẵn sàng và gọi lại ghép cặp.",
+                                 "Also blocks adjacent submissions, ready batches and paired callbacks."))
+                            .foregroundStyle(NVTheme.textSecondary)
+                    }
+                    if id == VTDPolicy.sweep.rawValue,
+                       let blocker = descriptor.windowServerBlocker(in: proposed, driver: driver) {
+                        Text(l.policyRequirement(blocker)).foregroundStyle(NVTheme.warning)
+                    }
                 }
             }
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 6) {
+                Toggle(title(id), isOn: Binding(get: {
+                    enabledValue != nil && configured == enabledValue
+                }, set: { on in
+                    if let enabledValue {
+                        viewModel.setValue(on ? enabledValue : "0", for: id)
+                    }
+                }))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .tint(NVTheme.accent)
+                .disabled(!editable)
+                Button(l.t("Mặc định trình điều khiển", "Driver Default")) {
+                    viewModel.setValue(nil, for: id)
+                }
+                .buttonStyle(.borderless)
+                .font(.system(size: 11))
+                .disabled(!editable || draftOverride == nil)
+            }
+            .fixedSize(horizontal: true, vertical: false)
         }
         .help(descriptor.key)
     }
@@ -168,6 +186,20 @@ struct StutterTroubleshootingRows: View {
             l.t("Bàn giao một bề mặt", "Single-surface handoff")
         default:
             l.t("Giữ ánh xạ P010 đang hoạt động", "P010 active sweep")
+        }
+    }
+
+    private func description(_ id: String) -> String {
+        switch id {
+        case DriverCatalog.readySubmitKey:
+            l.t("Cho phép WindowServer gửi tác vụ phù hợp sau các tác vụ đã gửi. Tắt để kiểm tra giật hình màn hình nền; gửi khi rảnh không thay đổi.",
+                "Let WindowServer submit eligible work directly behind already-submitted work. Turn off to test desktop stutter; idle submission is unchanged.")
+        case DriverCatalog.singleSurfaceKey:
+            l.t("Sử dụng bàn giao nhanh cho một IOSurface phù hợp. Tắt để dùng đường bàn giao bề mặt thông thường.",
+                "Use the fast handoff for a single eligible IOSurface. Turn off to use the general surface handoff path.")
+        default:
+            l.t("Tái sử dụng ánh xạ P010 đang hoạt động khi phát video 10 bit. Tắt không vô hiệu hóa tải lên P010 bất đồng bộ.",
+                "Keep active P010 mappings reusable during 10-bit video playback. Turning this off does not disable asynchronous P010 upload.")
         }
     }
 }

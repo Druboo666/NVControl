@@ -15,6 +15,10 @@ public enum RussianStrings {
         "Also blocks adjacent submissions, ready batches and paired callbacks.": "Также отключает соседние отправки, готовые пакеты и парные обратные вызовы.",
         "Ready queue submission": "Отправка из готовой очереди",
         "Single-surface handoff": "Передача одной поверхности",
+        "Applies after saving and logging back in. No reboot required.": "Вступает в силу после сохранения и повторного входа в систему. Перезагрузка не нужна.",
+        "Let WindowServer submit eligible work directly behind already-submitted work. Turn off to test desktop stutter; idle submission is unchanged.": "Разрешает WindowServer отправлять подходящие задания сразу после уже отправленных. Отключите для проверки рывков; отправка при пустой очереди не изменится.",
+        "Use the fast handoff for a single eligible IOSurface. Turn off to use the general surface handoff path.": "Ускоряет передачу одной подходящей IOSurface. При отключении используется общий путь передачи.",
+        "Keep active P010 mappings reusable during 10-bit video playback. Turning this off does not disable asynchronous P010 upload.": "Сохраняет активные отображения P010 для повторного использования при 10-битном видео. Отключение не влияет на асинхронную загрузку P010.",
         // System diagnostics
         "High-frequency logging may affect playback. Timings overlap.": "Частое журналирование может влиять на видео. Замеры пересекаются.",
         "Counters only. Detailed timing adds logging overhead.": "Только счётчики. Подробные замеры увеличат нагрузку.",
