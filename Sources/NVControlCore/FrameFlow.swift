@@ -16,6 +16,7 @@ public struct FlowDisplay: Identifiable, Equatable, Sendable {
         let head: Int
         let registry: UInt64
         let gpu: UInt64?
+        var privateCopyProvider: Bool? = nil
     }
 
     public let id: UInt32
@@ -25,6 +26,7 @@ public struct FlowDisplay: Identifiable, Equatable, Sendable {
     public let mirror: UInt32?
     public private(set) var head: Int?
     public private(set) var framebuffer: UInt64?
+    fileprivate var privateCopyProvider: Bool?
 
     init(id: UInt32, identity: Identity, name: String, mode: String, mirror: UInt32?) {
         self.id = id
@@ -46,6 +48,7 @@ public struct FlowDisplay: Identifiable, Equatable, Sendable {
                   screens.filter({ $0.identity.matches(output.identity) }).count == 1 else { return result }
             result.head = output.head
             result.framebuffer = output.registry
+            result.privateCopyProvider = output.privateCopyProvider
             if !output.name.isEmpty { result.name = output.name }
             return result
         }
@@ -88,6 +91,16 @@ public struct FlowInterval: Sendable {
     public var timeouts: UInt64? { changes[DisplayCounter.timeouts.rawValue] }
     public var expired: UInt64? { changes[DisplayCounter.expired.rawValue] }
     public var marks: UInt64? { changes["nvaccel_surface_gpu_marks"] }
+
+    public enum CopyActivity {
+        case active, inactive, pathDisabled, unavailable
+    }
+
+    public func copyActivity(_ display: FlowDisplay) -> CopyActivity {
+        guard let count = output(display)?.copies else { return .unavailable }
+        if count > 0 { return .active }
+        return display.privateCopyProvider == false ? .pathDisabled : .inactive
+    }
 
     public func output(_ display: FlowDisplay) -> Output? {
         guard let h = display.head else { return nil }
@@ -141,6 +154,7 @@ struct FlowTimingReader {
         var bound, entry, returned, accepted, completed: UInt64?
         var matched = false
         var countedBind = false
+        var pairedSubmit: UInt64?
     }
 
     let pid: Int32
@@ -181,8 +195,15 @@ struct FlowTimingReader {
         guard number("pid") == UInt64(pid), let raw = fields["cb"], let cb = UInt64(raw, radix: 16), cb > 0 else { return }
         var part = pending[cb] ?? Part()
         switch fields["event"] {
+        case "p010_submit":
+            guard !part.countedBind, fields["bind"] == "handled",
+                  let bound = number("bound_mach"), let entry = number("entry_mach"),
+                  bound <= entry, valid(bound), valid(entry) else { return }
+            totals.binding.add(Double(entry - bound) * msPerTick)
+            part.countedBind = true
+            part.pairedSubmit = entry
         case "p010_bind":
-            guard fields["bind"] == "handled", let time = number("t"), valid(time) else { return }
+            guard fields["pair"] == nil, fields["bind"] == "handled", let time = number("t"), valid(time) else { return }
             // Two planes can share a command. Count one interval per command.
             part.bound = min(time, part.bound ?? time)
         case "cpu_wait":
@@ -226,7 +247,7 @@ struct FlowTimingReader {
 
     mutating func drain(now: UInt64) -> FlowTimings {
         pending = pending.filter { _, p in
-            guard let t = p.accepted ?? p.entry ?? p.bound, t <= now else { return false }
+            guard let t = p.pairedSubmit ?? p.accepted ?? p.entry ?? p.bound, t <= now else { return false }
             return Double(now - t) * msPerTick < 2500
         }
         defer { totals = FlowTimings() }

@@ -462,6 +462,7 @@ private struct FlowDisplayList: View {
                     StatusPill(text: l.t("Chưa khớp đầu ra", "Output not mapped"))
                 } else {
                     rate(l.t("Sao chép GPU", "GPU display copy"), out?.copies.map { Double($0) / seconds })
+                        .help(copyActivityHelp(interval?.copyActivity(d)))
                     FlowRibbon(rate: frequency, running: active, tint: .cyan)
                     rate(l.t("Đã xác nhận lật", "Confirmed flips"), frequency)
                     Divider().frame(height: 26)
@@ -474,6 +475,15 @@ private struct FlowDisplayList: View {
                     .frame(minWidth: 104, alignment: .leading)
                 }
             }
+        }
+    }
+
+    private func copyActivityHelp(_ activity: FlowInterval.CopyActivity?) -> String {
+        switch activity {
+        case .active: l.t("Có bản sao GPU trên đầu ra này.", "Private GPU copies observed on this output.")
+        case .inactive: l.t("Không có bản sao GPU mới trong mẫu này.", "No private GPU copies during this sample.")
+        case .pathDisabled: l.t("Đường sao chép GPU riêng không được bật cho đầu ra này.", "Private GPU copy path not enabled for this output.")
+        case .unavailable, nil: l.t("Không có bộ đếm sao chép GPU cho mẫu này.", "GPU copy counter unavailable for this sample.")
         }
     }
 

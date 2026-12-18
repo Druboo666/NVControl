@@ -36,7 +36,7 @@ Monitor temperature, power and GPU load while you work. Set a frame limit for on
 - **概览**在 ReBAR 旁显示所选 GPU 的 BAR1 物理基址和 Above 4G。后者表示驱动是否观测到位于 4 GiB 及以上地址的 PCI 窗口。旧驱动未提供的字段显示“未知”，BIOS 设置需另行确认。
 - 更新检查和自动更新使用 `GeekAudio/NVControl` 的 GitHub Releases，ZIP 下载后先校验 SHA-256、应用身份和版本，再以原子方式替换当前应用。
 - **系统**页分别显示 AppleVTD 服务和 NVRM 的 DMA 重映射方式。例如“已启用 · 系统映射器”表示驱动使用系统映射器。悬停可查看原始标志，设备标志为 0 表示没有单独的设备映射器标志，仍可使用系统映射器。
-- **概览 / 系统 → 帧路径**（⇧⌘F）默认显示实时数据。曲线随当前活动持续流动，约每秒更新一次读数。点击阶段可查看计时定义，拖动底部时间条暂停查看最近 60 个样本。默认只读取活动计数和 GPU 拷贝耗时。手动打开“详细计时”会激活 WindowServer 高频诊断日志，可能增加 CPU 占用并影响播放。暂停、切到回放、隐藏或关闭面板会停止额外采集。
+- **概览 / 系统 → 帧路径**（⇧⌘F）默认显示实时数据。曲线随当前活动持续流动，约每秒更新一次读数。点击阶段可查看计时定义，拖动底部时间条暂停查看最近 60 个样本。默认只读取活动计数和 GPU 拷贝耗时。手动打开“详细计时”会激活 WindowServer 高频诊断日志，可能增加 CPU 占用并影响播放。暂停、切到回放、隐藏或关闭面板会停止额外采集。搭配 GeekAudio 3.4.1 r10 时，P010 读数也包含普通提交中的真实绑定；它不是解码帧数或显示帧数。将鼠标移到 GPU 显示拷贝读数上可区分未采到计数、该输出未启用专用路径和本次无活动。
 - 每屏按系统显示身份与驱动显示头匹配。单屏独立显示，多屏可以查看全部或选择两路对照。无法确认映射时保留屏幕并标明未匹配。显示器连接或模式变化后重新采样。粒子反映活动，延迟取自采样区间内的实测事件，各项存在重叠。
 - **逐帧回放** 支持循环慢放、暂停、拖动、步进及点击查看交接区间。内置数据来自 12 月 1 日的双屏历史样本。导入只接受已经关联的 Intel NMFRAME JSON 记录。确认时间以 CPU 观察到翻转完成为准。应用不会开启内核逐帧追踪。
 - 在 **系统 → WindowServer 策略** 中，通过“AppleVTD 自动优化”统一管理受支持的 7 项 Metal 条件选择器和 NVK 栅栏等待。选择“自动”时，优先继承驱动默认值，旧插件使用显式 `applevtd`。选择“关闭”时为受支持项暂存 `0`。点击“检查并应用”确认，保存后注销并重新登录。P010 主动清理及其他独立配置保持原样。手动配置不会因启动、刷新、切换性能预设或导入方案被自动覆盖。
@@ -185,7 +185,7 @@ Before saving staged changes, NVControl checks whether the driver or configurati
 
 Open **Frame flow** in Overview or System with ⇧⌘F for live per-interval activity and up to 60 recent samples. Select any stage to see its timing definition. CPU commit, matched queue acceptance, completion observation and GPU display copy timings can overlap. The moving streams represent observed activity. Display copy and flip rates count events, not player frames. Only uniquely identified outputs get per-head counters. A display configuration change resets the baseline.
 
-The panel starts in counters-only mode. Opting into **Detailed timing** enables high-frequency WindowServer diagnostics, which can affect CPU usage and playback. Raw log messages stay out of the sample history. Pausing, hiding the panel or switching to replay stops the stream.
+The panel starts in counters-only mode. Opting into **Detailed timing** enables high-frequency WindowServer diagnostics, which can affect CPU usage and playback. Raw log messages stay out of the sample history. Pausing, hiding the panel or switching to replay stops the stream. With GeekAudio 3.4.1 r10, P010 timing also covers real bindings in ordinary submissions; it does not count decoded or displayed frames. The GPU copy tooltip distinguishes unavailable counters, a private path that is not enabled for this output, and a sample with no activity.
 
 **Frame replay** loops a linked historical sample at 1/80 speed. Select a stage to pause at its midpoint. The three Dec 1 examples follow the same source to two selected flips, with incomplete attribution of other desktop inputs. Import a pre-linked Intel `verified-both-head-examples.json` witness dictionary (one boot, GPU, capture session and display layout, 1 ns ticks, up to 8 MiB). Each entry must have a source, per-head example path, buffered copy, writer check, swap and CPU-observed latch. Keep other GPU and display configurations in separate files. There is no panel scanout measurement. The app leaves the kernel trace gate alone.
 
