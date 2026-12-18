@@ -294,7 +294,7 @@ struct L10n: Sendable {
         case "edp-backlight": return "Bật điều khiển độ sáng màn laptop qua DisplayPort AUX (nvfbedpbl=1) nếu ACPI không hoạt động."
         case "startup-hz": return "Đặt tần số quét mong muốn (24–360 Hz) ngay khi WindowServer khởi tạo màn hình."
         case "color-compression": return "Bật nén không mất dữ liệu cho render target, MSAA và depth (WindowServer tự bỏ qua an toàn)."
-        case "nvenc-dynamic-boost": return "Chỉ tăng xung khi mã hóa H.264 bằng phần cứng. Tự nhả khi ngừng mã hóa. Cần trình điều khiển tương thích."
+        case "nvenc-dynamic-boost": return "Tăng xung khi mã hóa H.264 theo lô bằng phần cứng, không áp dụng cho thời gian thực. Cần trình điều khiển tương thích."
         case "gpu-boost": return "Chọn chế độ đẩy xung GPU: 'Chỉ ứng dụng' giúp WindowServer không giữ xung cao gây nóng máy."
         case "vram-headroom": return "Dung lượng VRAM giữ trống cho macOS WindowServer & xuất hình khi game dùng gần đầy VRAM."
         case "surfin-stage-batch": return "Gom các lượt tải lên IOSurface theo batch để tăng tốc WindowServer, video và ứng dụng Metal (v3.4+)."

@@ -866,7 +866,7 @@ public enum ChineseStrings {
 
         // NVK engine and power
         "Dynamic H.264 Encode Boost": "H.264 硬编动态升频",
-        "Boost only while hardware H.264 encoding is active. Releases automatically when encoding stops. Requires a compatible driver.": "仅在 H.264 硬编码运行时升频，停止后自动释放。需要兼容的驱动。",
+        "Boost during bursts of batch H.264 hardware encoding. Does not boost real-time sessions. Requires a compatible driver.": "仅在 H.264 硬编码批量提交时升频，不提升实时编码会话。需要兼容的驱动。",
         "GPU Clock Boost Policy (NVRM_610_BOOST)": "GPU 升频策略（NVRM_610_BOOST）",
         "Control when NVK boosts GPU clocks: Apps avoids keeping WindowServer at high clocks.": "选择 GPU 升频模式；“仅应用”可避免 WindowServer 长时间高频发热。",
         "WindowServer VRAM Headroom": "为 WindowServer 预留 VRAM",
