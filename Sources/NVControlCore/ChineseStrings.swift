@@ -6,6 +6,7 @@ public enum ChineseStrings {
     // MARK: - Interface
 
     static let interface: [String: String] = [
+        "GPU performance state: %@. P0 is the highest performance state; P8 is usually a light-load state. The driver changes states automatically. For idle power, check watts and memory clock.": "GPU 当前性能档位：%@。P0 是最高性能档，P8 通常是轻载档。驱动会自动换档。判断待机功耗，请同时看瓦数和显存频率。",
         "Stutter troubleshooting": "卡顿排查",
         "Change one option at a time. Apply, then log out and back in.": "每次只改一项。点应用后注销，再重新登录。",
         "Reading driver settings": "正在读取驱动设置",

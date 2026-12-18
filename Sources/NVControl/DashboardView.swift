@@ -255,6 +255,7 @@ struct DashboardView: View {
                     valueText: viewModel.smi.powerW.map { String(format: "%.1f", $0) } ?? "—",
                     unitText: viewModel.smi.powerLimitEnforcedW.map { String(format: "/ %.0f W", $0) } ?? "W",
                     subText: viewModel.smi.pstate.map { l.t("Trạng thái \($0)", "P-State \($0)") } ?? l.t("Điện năng tức thời", "Instant Power"),
+                    subTextHelp: viewModel.smi.pstate.map(l.pstateHelp),
                     progress: limit > 0 ? min(max(power / limit, 0), 1) : 0,
                     tint: Color.white.opacity(0.75)
                 )
@@ -531,6 +532,7 @@ private struct DashboardHeroPStatePill: View {
     var body: some View {
         if let ps = viewModel.smi.pstate {
             StatusPill(text: ps, tone: .neutral)
+                .help(viewModel.l10n.pstateHelp(ps))
         }
     }
 }

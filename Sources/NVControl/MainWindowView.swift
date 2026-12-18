@@ -374,6 +374,7 @@ private struct SidebarLiveGpuSummary: View {
                 Text("·").foregroundStyle(NVTheme.textTertiary)
                 if let ps = viewModel.smi.pstate {
                     Text(ps)
+                        .help(viewModel.l10n.pstateHelp(ps))
                 } else if viewModel.smi.powerW != nil, let util = viewModel.smi.gpuUtilPct {
                     Text("\(util)%")
                 } else if let mem = viewModel.smi.memoryUtilPct {

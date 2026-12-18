@@ -27,6 +27,11 @@ struct L10n: Sendable {
         t(english, LocalizedText(english))
     }
 
+    func pstateHelp(_ state: String) -> String {
+        format("Trạng thái hiệu năng GPU: %@. P0 là mức hiệu năng cao nhất; P8 thường dành cho tải nhẹ. Trình điều khiển tự chuyển trạng thái. Hãy xem công suất và xung bộ nhớ khi đánh giá điện năng lúc nhàn rỗi.",
+               "GPU performance state: %@. P0 is the highest performance state; P8 is usually a light-load state. The driver changes states automatically. For idle power, check watts and memory clock.", state)
+    }
+
     func tabTitle(_ tab: SidebarTab) -> String {
         switch tab {
         case .dashboard: return t("Tổng quan", "Overview")
