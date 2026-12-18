@@ -102,6 +102,48 @@ final class DriverSettingsTests: XCTestCase {
         XCTAssertFalse(snapshot("").supportedIDs.contains("fps-limit"))
     }
 
+    func testGPUBoostRequiresEvidenceFromDriverBinary() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let boost = "NVRM_610_BOOST"
+        let modern = ["NVRM_610_%s", "BOOST", "WindowServer", "nvrm: PERF_BOOST %s\n",
+                      "nvrm: PERF_BOOST flags 0x%x INFINITE rc 0x%x\n",
+                      "nvrm: PERF_BOOST lease refused (rc 0x%x), not asking again\n"]
+        func write(_ path: String, _ data: String, at base: URL) throws {
+            let file = base.appendingPathComponent(path)
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(data.utf8).write(to: file)
+        }
+        func probe(_ metal: [String]?, _ nvk: [String]?, _ config: String?) throws -> DriverSettings {
+            let base = root.appendingPathComponent(UUID().uuidString)
+            if let metal { try write(DriverSettings.metal, metal.joined(separator: "\0") + "\0", at: base) }
+            if let nvk { try write(DriverSettings.nvk, nvk.joined(separator: "\0") + "\0", at: base) }
+            if let config { try write(DriverCatalog.confPath, config, at: base) }
+            return DriverSettings.inspect(gpu: GpuHardwareInfo(), bootArgs: "", root: base.path)
+        }
+        let id = "gpu-boost"
+        let config = "\(boost)=apps\n"
+        let supported = try probe([], modern, config)
+        XCTAssertTrue(supported.supportedIDs.contains(id))
+        XCTAssertEqual(supported.configured[id], "apps")
+        XCTAssertTrue(try probe([], [boost], config).supportedIDs.contains(id))
+        XCTAssertTrue(try probe([boost], nil, config).supportedIDs.contains(id))
+        let configOnly = try probe([], nil, config)
+        XCTAssertFalse(configOnly.supportedIDs.contains(id))
+        XCTAssertEqual(configOnly.configured[id], "apps")
+        XCTAssertFalse(try probe([], Array(modern.prefix(2)), config).supportedIDs.contains(id))
+        XCTAssertFalse(try probe(modern, [], config).supportedIDs.contains(id))
+        XCTAssertFalse(try probe(nil, modern, config).supportedIDs.contains(id))
+        XCTAssertFalse(try probe([], modern, nil).supportedIDs.contains(id))
+        XCTAssertFalse(try probe([], modern.map { "prefix:" + $0 }, config).supportedIDs.contains(id))
+        XCTAssertFalse(try probe([], modern.map { $0.trimmingCharacters(in: .newlines) }, config).supportedIDs.contains(id))
+        for marker in modern {
+            let unconfirmed = modern.map { $0 == marker ? $0 + "=impostor" : $0 }
+            XCTAssertFalse(try probe([], unconfirmed, config).supportedIDs.contains(id), marker)
+        }
+    }
+
     func testFeatureRequiresDriverAndHardware() {
         var gpu = GpuHardwareInfo()
         gpu.metalDetected = true

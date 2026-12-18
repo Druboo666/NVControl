@@ -137,9 +137,9 @@ public struct DriverSettings: Sendable {
 
     /// Only probe known driver option names. A version number alone does not
     /// distinguish custom builds. Unknown options remain read-only.
-    static func recognizedKeys(in data: Data, candidates: Set<String>) -> Set<String> {
+    static func recognizedKeys(in data: Data, candidates: Set<String>, standalone: Bool = false) -> Set<String> {
         candidates.filter { key in
-            let endings = key == vtdAutoMarker ? ["\0", " service="] : ["\0", "="]
+            let endings = standalone ? ["\0"] : key == vtdAutoMarker ? ["\0", " service="] : ["\0", "="]
             return endings.contains { end in
                 let token = Data((key + end).utf8)
                 var start = data.startIndex
@@ -174,6 +174,7 @@ public struct DriverSettings: Sendable {
             probe(metal, configKeys.union(policyKeys).union(["nvmultigpu", "applevtd", "dual-pool-ring",
                                                              vtdAutoMarker, reservedTail, NVKFenceDiagnostics.key]))
         }
+        let boostKey = "NVRM_610_BOOST"
         var fenceSupported: Bool?
         var reuseSupported: Bool?
         var nvkAppleVTD = false
@@ -185,6 +186,17 @@ public struct DriverSettings: Sendable {
             nvkAppleVTD = found.contains("applevtd")
             reuseSupported = found.contains(NVKFenceDiagnostics.key) && data.range(of: Data(NVKFenceDiagnostics.reuseMarker.utf8)) != nil
             keys.formUnion(found.intersection(configKeys))
+            if candidates.contains(boostKey), !found.contains(boostKey) {
+                let boostMarkers: Set<String> = [
+                    "NVRM_610_%s", "BOOST", "WindowServer",
+                    "nvrm: PERF_BOOST %s\n",
+                    "nvrm: PERF_BOOST flags 0x%x INFINITE rc 0x%x\n",
+                    "nvrm: PERF_BOOST lease refused (rc 0x%x), not asking again\n"
+                ]
+                if recognizedKeys(in: data, candidates: boostMarkers, standalone: true) == boostMarkers {
+                    keys.insert(boostKey)
+                }
+            }
         }
         for path in kexts { probe(path, bootKeys) }
         if FileManager.default.isReadableFile(atPath: root + SystemAccess.zinkCglBridgePath) {
