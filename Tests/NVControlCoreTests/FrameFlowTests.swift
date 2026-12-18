@@ -101,6 +101,60 @@ final class FrameFlowTests: XCTestCase {
         XCTAssertNil(empty.lastCommand)
     }
 
+    func testPairedBindingIsMeasuredForOrdinaryAndWaitingSubmissions() {
+        let image = UUID(), boot = UUID()
+        let submit = "event=p010_submit pid=77 cb=cdef bound_mach=60 entry_mach=100 bind=handled"
+        let marked = "event=p010_bind pid=77 cb=cdef t=60 bind=handled pair=submit"
+        let wait = "event=cpu_wait pid=77 cb=cdef entry_mach=92 commit_return_mach=200 wait_end_mach=230"
+        func event(_ msg: String, pid: Int = 77, sender: UUID? = nil, session: UUID? = nil) -> Data {
+            Data(#"{"eventMessage":"\#(msg)","processID":\#(pid),"senderImageUUID":"\#(sender ?? image)","bootUUID":"\#(session ?? boot)"}"#.utf8)
+        }
+        for messages in [[submit], [marked, wait, submit], [submit, wait, marked], [wait, marked, submit]] {
+            var reader = FlowTimingReader(pid: 77, image: image, boot: boot, msPerTick: 0.001, notBefore: 50)
+            for msg in messages { reader.read(event(msg), now: 500) }
+            let measured = reader.drain(now: 500)
+            XCTAssertEqual(measured.binding.count, 1)
+            XCTAssertEqual(measured.binding.mean, 0.04)
+            XCTAssertEqual(measured.commit.count, messages.contains(wait) ? 1 : 0)
+            XCTAssertNil(measured.completion.mean)
+            reader.read(event(submit), now: 501)
+            XCTAssertNil(reader.drain(now: 501).binding.mean)
+        }
+        var missing = FlowTimingReader(pid: 77, image: image, boot: boot, msPerTick: 0.001, notBefore: 50)
+        missing.read(event(marked), now: 500)
+        missing.read(event(wait), now: 500)
+        missing.read(event(submit, pid: 78), now: 500)
+        missing.read(event(submit, sender: UUID()), now: 500)
+        missing.read(event(submit, session: UUID()), now: 500)
+        missing.read(event(submit.replacingOccurrences(of: "pid=77", with: "pid=78")), now: 500)
+        missing.read(event(submit.replacingOccurrences(of: "bound_mach=60", with: "bound_mach=101")), now: 500)
+        missing.read(event(submit.replacingOccurrences(of: "bound_mach=60", with: "bound_mach=40")), now: 500)
+        missing.read(event(submit), now: 4_000_000)
+        XCTAssertNil(missing.drain(now: 4_000_000).binding.mean)
+    }
+
+    func testCopyStateNeverUsesOrdinaryFlipCounters() throws {
+        var fb = output(0, head: 4)
+        fb.privateCopyProvider = false
+        let disabled = try XCTUnwrap(FlowDisplay.resolve([screen(0)], outputs: [fb]).first)
+        fb.privateCopyProvider = true
+        let display = try XCTUnwrap(FlowDisplay.resolve([screen(0)], outputs: [fb]).first)
+        let direct = ["nvrmfb_flip_n": UInt64(100)]
+        let missing = FlowInterval(seconds: 1, changes: direct, tracing: false)
+        XCTAssertEqual(missing.copyActivity(disabled), .unavailable)
+        XCTAssertNil(missing.output(display)?.copies)
+        XCTAssertNil(missing.output(display)?.flips)
+        let zero = FlowInterval(seconds: 1, changes: direct.merging([
+            "nvrmfb_copy_present_gpu_h4": 0, "nvrmfb_copy_present_latched_h4": 0
+        ], uniquingKeysWith: max), tracing: false)
+        XCTAssertEqual(zero.copyActivity(disabled), .pathDisabled)
+        XCTAssertEqual(zero.copyActivity(display), .inactive)
+        XCTAssertEqual(zero.output(display)?.copies, 0)
+        XCTAssertEqual(zero.output(display)?.flips, 0)
+        let active = FlowInterval(seconds: 1, changes: ["nvrmfb_copy_present_gpu_h4": 1], tracing: false)
+        XCTAssertEqual(active.copyActivity(display), .active)
+    }
+
     func testReferenceSamplesHaveOneSourceAndSeparateHandoffs() {
         for frame in FrameReplay.examples {
             XCTAssertEqual(frame.outputs.count,2)

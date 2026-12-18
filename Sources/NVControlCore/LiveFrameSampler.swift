@@ -42,7 +42,8 @@ extension FlowDisplay {
             let gpu = IORegistryEntrySearchCFProperty(fb, kIOServicePlane, "gpu-id" as CFString, kCFAllocatorDefault,
                                                      IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents))
             outputs.append(Output(identity: identity, name: property("NVRMDisplayProductName") as? String ?? "",
-                                  head: head.intValue, registry: registry, gpu: (gpu as? NSNumber)?.uint64Value))
+                                  head: head.intValue, registry: registry, gpu: (gpu as? NSNumber)?.uint64Value,
+                                  privateCopyProvider: (property("NVRMBufferedCopyPresentVRAM") as? NSNumber)?.boolValue ?? false))
         }
         return resolve(screens, outputs: outputs)
     }
@@ -91,7 +92,7 @@ private final class FlowLogStream: @unchecked Sendable {
                              """
                              processID == \(pid) AND subsystem == "org.nullmoth.nvmtl" AND category == "compositor-wait" AND \
                              (eventMessage BEGINSWITH "event=cpu_wait " OR eventMessage BEGINSWITH "event=gpu_wait " OR \
-                             eventMessage BEGINSWITH "event=p010_bind ")
+                             eventMessage BEGINSWITH "event=p010_bind " OR eventMessage BEGINSWITH "event=p010_submit ")
                              """]
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
