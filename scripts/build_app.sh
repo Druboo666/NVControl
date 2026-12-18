@@ -415,7 +415,7 @@ cat > "$SIGN_APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleShortVersionString</key>
     <string>2.1.8</string>
     <key>CFBundleVersion</key>
-    <string>40</string>
+    <string>41</string>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
     <key>LSUIElement</key>

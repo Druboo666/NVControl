@@ -43,7 +43,7 @@ extension FlowDisplay {
                                                      IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents))
             outputs.append(Output(identity: identity, name: property("NVRMDisplayProductName") as? String ?? "",
                                   head: head.intValue, registry: registry, gpu: (gpu as? NSNumber)?.uint64Value,
-                                  privateCopyProvider: (property("NVRMBufferedCopyPresentVRAM") as? NSNumber)?.boolValue ?? false))
+                                  privateCopyProvider: (property("NVRMBufferedCopyPresentVRAM") as? NSNumber)?.boolValue))
         }
         return resolve(screens, outputs: outputs)
     }
@@ -61,9 +61,12 @@ extension FlowSnapshot {
         }
         var metrics: [String: UInt64] = [:]
         for key in keys { metrics[key] = SystemAccess.readSysctlUInt64("debug." + key) }
+        let enabled = SystemAccess.readSysctlInt32("debug.nvrmfb_copy_present_gpu")
+        let quarantined = SystemAccess.readSysctlUInt64("debug.nvrmfb_copy_present_gpu_quarantined")
         return Self(time: ProcessInfo.processInfo.systemUptime,
                     trace: SystemAccess.readSysctlInt32("debug.nvaccel_nmframe_trace"),
-                    metrics: metrics, displays: displays)
+                    metrics: metrics, displays: displays,
+                    copyDisabled: enabled == 0 || (quarantined ?? 0) > 0)
     }
 }
 

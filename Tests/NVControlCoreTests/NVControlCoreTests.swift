@@ -3,6 +3,17 @@ import XCTest
 @testable import NVControlCore
 
 final class NVControlCoreTests: XCTestCase {
+    @MainActor
+    func testFastDiagnosticCommandsAndPipeTimeout() async {
+        let fast = await SystemAccess.runProcess(executable: "/bin/sh", arguments: ["-c", "printf out; printf err >&2"])
+        XCTAssertEqual(fast.exitCode, 0)
+        XCTAssertEqual(fast.stdout, "out")
+        XCTAssertEqual(fast.stderr, "err")
+        let pending = await SystemAccess.runProcess(executable: "/bin/sh", arguments: ["-c", "sleep 2 & printf partial"])
+        XCTAssertEqual(pending.exitCode, -2)
+        XCTAssertTrue(pending.stdout.isEmpty)
+    }
+
     func testOnlyLoginItemOpenEventStartsInMenuBar() {
         let event = NSAppleEventDescriptor(
             eventClass: AEEventClass(kCoreEventClass),

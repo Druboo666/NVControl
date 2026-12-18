@@ -11,7 +11,9 @@ struct SystemView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 18) {
+            // Keep the eight bounded sections mounted while live counters
+            // and diagnostics change their heights during scrolling.
+            VStack(alignment: .leading, spacing: 18) {
                 VTDDiagnosticsCard(viewModel: viewModel)
                 diagnosticsCard
                 appPreferencesSection

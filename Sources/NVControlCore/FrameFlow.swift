@@ -61,17 +61,19 @@ public struct FlowSnapshot: Sendable {
     let trace: Int32?
     let metrics: [String: UInt64]
     public let displays: [FlowDisplay]
+    var copyDisabled = false
 
     func difference(from previous: Self) -> FlowInterval? {
         let elapsed = time - previous.time
         guard elapsed > 0, elapsed <= 4, displays == previous.displays,
-              trace == previous.trace, metrics.keys == previous.metrics.keys else { return nil }
+              trace == previous.trace, copyDisabled == previous.copyDisabled,
+              metrics.keys == previous.metrics.keys else { return nil }
         var changes: [String: UInt64] = [:]
         for (key, value) in metrics {
             guard let old = previous.metrics[key], value >= old else { return nil }
             changes[key] = value - old
         }
-        return FlowInterval(seconds: elapsed, changes: changes, tracing: trace == 1)
+        return FlowInterval(seconds: elapsed, changes: changes, tracing: trace == 1, copyDisabled: copyDisabled)
     }
 }
 
@@ -79,6 +81,7 @@ public struct FlowInterval: Sendable {
     public let seconds: Double
     let changes: [String: UInt64]
     public let tracing: Bool
+    var copyDisabled = false
 
     public var copyCount: UInt64? { changes["nvrmfb_copy_present_gpu_completed"] }
     public var copyMS: Double? {
@@ -99,7 +102,8 @@ public struct FlowInterval: Sendable {
     public func copyActivity(_ display: FlowDisplay) -> CopyActivity {
         guard let count = output(display)?.copies else { return .unavailable }
         if count > 0 { return .active }
-        return display.privateCopyProvider == false ? .pathDisabled : .inactive
+        if copyDisabled || display.privateCopyProvider == false { return .pathDisabled }
+        return .inactive
     }
 
     public func output(_ display: FlowDisplay) -> Output? {
