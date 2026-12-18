@@ -6,6 +6,7 @@ public enum RussianStrings {
     // MARK: - Interface
 
     static let interface: [String: String] = [
+        "GPU performance state: %@. P0 is the highest performance state; P8 is usually a light-load state. The driver changes states automatically. For idle power, check watts and memory clock.": "Текущее состояние производительности GPU: %@. P0 — максимальная производительность, P8 — обычно лёгкая нагрузка. Драйвер меняет состояние автоматически. Для оценки потребления в простое смотрите мощность и частоту памяти.",
         "Stutter troubleshooting": "Устранение рывков",
         "Change one option at a time. Apply, then log out and back in.": "Меняйте по одному параметру. Примените изменения, затем выйдите из сеанса и войдите снова.",
         "Reading driver settings": "Чтение настроек драйвера",

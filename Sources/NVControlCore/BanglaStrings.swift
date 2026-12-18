@@ -10,6 +10,7 @@ public enum BanglaStrings {
     // MARK: - Interface
 
     static let interface: [String: String] = [
+        "GPU performance state: %@. P0 is the highest performance state; P8 is usually a light-load state. The driver changes states automatically. For idle power, check watts and memory clock.": "GPU-এর বর্তমান পারফরম্যান্স স্তর: %@। P0 সর্বোচ্চ পারফরম্যান্সের স্তর; P8 সাধারণত হালকা লোডের স্তর। ড্রাইভার স্বয়ংক্রিয়ভাবে স্তর বদলায়। নিষ্ক্রিয় অবস্থার বিদ্যুৎ খরচ বুঝতে ওয়াট ও মেমরির ক্লক দেখুন।",
         "Stutter troubleshooting": "ফ্রেমের ঝাঁকুনি নির্ণয়",
         "Change one option at a time. Apply, then log out and back in.": "একবারে একটি বিকল্প বদলান। প্রয়োগ করে লগ আউট করুন, তারপর আবার লগ ইন করুন।",
         "Reading driver settings": "ড্রাইভারের সেটিংস পড়া হচ্ছে",

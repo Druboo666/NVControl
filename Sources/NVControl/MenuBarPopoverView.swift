@@ -34,8 +34,14 @@ struct MenuBarPopoverView: View {
                     Image(systemName: "gamecontroller.fill").foregroundStyle(NVTheme.accent)
                         .help(l.t("NullMoth Game Mode: Đang hoạt động", "NullMoth Game Mode: Active"))
                 }
-                StatusPill(text: viewModel.smi.pstate ?? "—", tone: .neutral)
-                    .frame(minWidth: 38)
+                Group {
+                    if let state = viewModel.smi.pstate {
+                        StatusPill(text: state, tone: .neutral).help(l.pstateHelp(state))
+                    } else {
+                        StatusPill(text: "—", tone: .neutral)
+                    }
+                }
+                .frame(minWidth: 38)
                 Button {
                     let lines = [viewModel.gpuInfo.displayName, "\(coreTitle)  \(temperatureText)",
                                  loadText, loadSubtitle, instantPower] + rows.map { "\($0.title)  \($0.value)" }

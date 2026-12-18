@@ -181,6 +181,7 @@ struct RadialGaugeView: View {
     let valueText: String
     let unitText: String
     let subText: String
+    var subTextHelp: String? = nil
     let progress: Double
     var tint: Color = NVTheme.accent
     var size: CGFloat = 108
@@ -243,6 +244,7 @@ struct RadialGaugeView: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(NVTheme.textPrimary)
                 Text(subText)
+                    .help(subTextHelp ?? "")
                     .font(.system(size: 10.5))
                     .foregroundStyle(NVTheme.textSecondary)
                     .lineLimit(1)
