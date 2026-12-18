@@ -102,6 +102,26 @@ final class DriverSettingsTests: XCTestCase {
         XCTAssertFalse(snapshot("").supportedIDs.contains("fps-limit"))
     }
 
+    func testBoostRefusesMaskedAssignmentsBeforeSaving() throws {
+        let boost = "NVRM_610_BOOST"
+        let block = "\(DriverCatalog.blockStart)\n\(boost)=0\n\(DriverCatalog.blockEnd)\n"
+        func inspect(_ text: String) -> DriverSettings {
+            DriverSettings(conf: text, bootArgs: "", keys: [boost, key], gpu: GpuHardwareInfo())
+        }
+        let masked = block + "  \(boost) = apps\n"
+        let driver = inspect(masked)
+        XCTAssertEqual(driver.configured["gpu-boost"], "apps")
+        XCTAssertFalse(driver.supportedIDs.contains("gpu-boost"))
+        XCTAssertTrue(driver.supportedIDs.contains(id))
+        let plan = try ConfigEngine.buildPlan(desiredValues: ["gpu-boost": "hold"], currentConfText: masked, currentBootArgs: "")
+        XCTAssertFalse(driver.permits(plan))
+        XCTAssertFalse(driver.stillMatches(driver, for: plan))
+        XCTAssertTrue(inspect("\(boost)=apps\n" + block + "# \(boost)=0\n").supportedIDs.contains("gpu-boost"))
+        XCTAssertTrue(inspect("").supportedIDs.contains("gpu-boost"))
+        XCTAssertFalse(inspect(block + block).supportedIDs.contains("gpu-boost"))
+        XCTAssertFalse(inspect(DriverCatalog.blockStart).supportedIDs.contains("gpu-boost"))
+    }
+
     func testGPUBoostRequiresEvidenceFromDriverBinary() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)

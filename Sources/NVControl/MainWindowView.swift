@@ -125,9 +125,8 @@ struct MainWindowView: View {
     private func sidebarRow(_ tab: SidebarTab) -> some View {
         let selected = viewModel.selectedTab == tab
         return Button {
-            withAnimation(.easeOut(duration: 0.14)) {
-                viewModel.selectedTab = tab
-            }
+            // Animate the selection only, not the scroll view and its live content.
+            viewModel.selectedTab = tab
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: tab.icon)
@@ -146,6 +145,7 @@ struct MainWindowView: View {
                     .fill(selected ? Color.white.opacity(0.075) : Color.clear)
             )
             .contentShape(Rectangle())
+            .animation(.easeOut(duration: 0.14), value: selected)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])

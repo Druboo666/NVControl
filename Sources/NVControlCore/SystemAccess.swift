@@ -607,6 +607,8 @@ public enum SystemAccess {
                 let errPipe = Pipe()
                 proc.standardOutput = outPipe
                 proc.standardError = errPipe
+                let done = DispatchSemaphore(value: 0)
+                proc.terminationHandler = { _ in done.signal() }
 
                 do {
                     try proc.run()
@@ -642,9 +644,6 @@ public enum SystemAccess {
                 }
 
                 let deadline = DispatchTime.now() + timeoutSeconds
-                let done = DispatchSemaphore(value: 0)
-                proc.terminationHandler = { _ in done.signal() }
-
                 if done.wait(timeout: deadline) == .timedOut {
                     proc.terminate()
                     _ = readGroup.wait(timeout: .now() + 0.5)
@@ -652,7 +651,12 @@ public enum SystemAccess {
                     return
                 }
 
-                _ = readGroup.wait(timeout: .now() + 1.0)
+                // A child may keep the pipe open after its parent exits. Do not
+                // access either buffer until both readers have finished writing.
+                guard readGroup.wait(timeout: .now() + 1.0) == .success else {
+                    continuation.resume(returning: (-2, "", "Timed out reading process output"))
+                    return
+                }
                 let outStr = String(data: box.outData, encoding: .utf8) ?? ""
                 let errStr = String(data: box.errData, encoding: .utf8) ?? ""
                 continuation.resume(returning: (proc.terminationStatus, outStr, errStr))

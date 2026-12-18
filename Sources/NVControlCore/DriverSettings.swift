@@ -81,6 +81,7 @@ public struct DriverSettings: Sendable {
         var supported: Set<String> = []
         let policyIDs = Self.editablePolicyIDs(conf: conf, gpu: gpu, metal: vtdPolicyKeys, tail: reservedTailSupported,
                                                fence: nvkFenceSupported == true && nvkAppleVTD)
+        let canWriteBoost = Self.canOverrideBoost(in: text)
         for d in DriverCatalog.editable {
             if d.storage == .confUserBlock {
                 fileValues[d.id] = ConfigEngine.confGetAny(from: text, key: d.key)
@@ -98,6 +99,7 @@ public struct DriverSettings: Sendable {
             let boot = d.storage == .bootArg || d.storage == .bootArgFlag
             guard (boot ? bootArgs : conf) != nil, keys.contains(d.key) else { continue }
             switch d.id {
+            case "gpu-boost" where !canWriteBoost: continue
             case "dlss", "dlss-preset", "dlss-rr", "dlss-fg":
                 guard gpu.metalDetected, gpu.hasTensorCores, gpu.dlssInstalled else { continue }
                 if d.id == "dlss-rr" && !gpu.dlssHasRayReconstruction { continue }
@@ -112,6 +114,28 @@ public struct DriverSettings: Sendable {
         configured = fileValues
         inherited = defaults
         zinkKeys = keys.intersection(SystemAccess.allowedZinkEnvKeys)
+    }
+
+    // NVMTL applies the last assignment. A later line outside our block
+    // would silently override the value staged by the user.
+    static func canOverrideBoost(in text: String) -> Bool {
+        var inside = false
+        var ended = false
+        for raw in text.components(separatedBy: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line == DriverCatalog.blockStart {
+                guard !inside, !ended else { return false }
+                inside = true
+            } else if line == DriverCatalog.blockEnd {
+                guard inside else { return false }
+                inside = false
+                ended = true
+            } else if ended, let eq = line.firstIndex(of: "="),
+                      line[..<eq].trimmingCharacters(in: .whitespaces) == "NVRM_610_BOOST" {
+                return false
+            }
+        }
+        return !inside
     }
 
     private static func editablePolicyIDs(conf: String?, gpu: GpuHardwareInfo,

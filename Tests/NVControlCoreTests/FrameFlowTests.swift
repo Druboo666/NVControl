@@ -149,6 +149,19 @@ final class FrameFlowTests: XCTestCase {
         XCTAssertNil(missing.drain(now: 4_000_000).binding.mean)
     }
 
+    func testMissingProviderDoesNotImplyDisabledAndRuntimeChangesResetBaseline() throws {
+        let display = try XCTUnwrap(FlowDisplay.resolve([screen(0)], outputs: [output(0, head: 0)]).first)
+        let counters: [String: UInt64] = ["nvrmfb_copy_present_gpu_h0": 42]
+        let start = FlowSnapshot(time: 1, trace: 0, metrics: counters, displays: [display])
+        var next = FlowSnapshot(time: 2, trace: 0, metrics: counters, displays: [display])
+        XCTAssertEqual(next.difference(from: start)?.copyActivity(display), .inactive)
+        next.copyDisabled = true
+        XCTAssertNil(next.difference(from: start))
+        let disabled = FlowSnapshot(time: 3, trace: 0, metrics: counters, displays: [display], copyDisabled: true)
+        XCTAssertEqual(disabled.difference(from: next)?.copyActivity(display), .pathDisabled)
+        XCTAssertEqual(FlowInterval(seconds: 1, changes: [:], tracing: false, copyDisabled: true).copyActivity(display), .unavailable)
+    }
+
     func testCopyStateNeverUsesOrdinaryFlipCounters() throws {
         var fb = output(0, head: 4)
         fb.privateCopyProvider = false

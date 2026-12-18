@@ -83,11 +83,17 @@ final class AppViewModel {
     var selectedTab: SidebarTab = .dashboard {
         didSet {
             guard selectedTab != oldValue else { return }
-            if oldValue == .system { counterInterval = CounterInterval() }
+            if oldValue == .system {
+                systemPageTask?.cancel()
+                systemPageTask = nil
+                counterInterval = CounterInterval()
+            }
             if selectedTab == .performance {
                 Task { await loadShaderCacheSizeIfNeeded() }
             } else if selectedTab == .system {
-                Task { await loadSystemDiagnosticsIfNeeded() }
+                systemPageTask = Task { [weak self] in
+                    await self?.loadSystemDiagnosticsIfNeeded()
+                }
             }
         }
     }
@@ -213,6 +219,7 @@ final class AppViewModel {
     // Config state
     private(set) var driver: DriverSettings?
     private var reloadID = 0
+    @ObservationIgnored private var systemPageTask: Task<Void, Never>?
     private var isReloading = false
     var rawConfText: String = ""
     var rawBootArgs: String = ""
@@ -1068,6 +1075,9 @@ final class AppViewModel {
         }
         // Defer heavy System-tab binary SHA-256 hashing, backup scanning, and shader cache traversal
         // until the user actually visits the Performance or System tabs.
+        async let controls = Task.detached(priority: .utility) {
+            (SystemAccess.readLiveKernelControls(), SystemAccess.readMacOSUISmoothnessStatus())
+        }.value
         async let settingsTask = DriverSettings.read(gpu: gpuInfo)
         async let kextsTask = SystemAccess.readLoadedKexts()
         async let zinkTask = SystemAccess.readLiveZinkControls()
@@ -1079,6 +1089,7 @@ final class AppViewModel {
 
         let (snapshot, kexts, zinkState, gmState, s3State, zDefaults) = await (settingsTask, kextsTask, zinkTask, gameModeTask, s3Task, zinkDefaultsTask)
 
+        let (kernelControls, smoothness) = await controls
         guard request == reloadID else { return }
         let edits = keepEdits ? pendingChanges : []
         driver = snapshot
@@ -1102,12 +1113,12 @@ final class AppViewModel {
             counterInterval = CounterInterval()
         }
         loadedKexts = kexts
-        liveControls = SystemAccess.readLiveKernelControls()
+        liveControls = kernelControls
         liveZink = zinkState
         zinkDefaults = zDefaults
         gameModeStatus = gmState
         s3Status = s3State
-        macOSSmoothness = SystemAccess.readMacOSUISmoothnessStatus()
+        macOSSmoothness = smoothness
         launchAtLoginEnabled = (SMAppService.mainApp.status == .enabled)
         refreshDisplays()
 
@@ -1122,25 +1133,30 @@ final class AppViewModel {
     }
 
     func loadSystemDiagnosticsIfNeeded(force: Bool = false) async {
+        guard !Task.isCancelled else { return }
         let request = reloadID
-        let service = AppleVTDService.read()
-        if counterInterval.totals.isEmpty && selectedTab == .system && gpuInfo.nvrmRegistryID != nil {
-            kernel = SystemAccess.readKernelTelemetry(includeDisplayCounters: true)
-            counterInterval.record(kernel.displayCounters, at: ProcessInfo.processInfo.systemUptime,
-                                   kexts: loadedKexts, policy: kernel.displayPolicy)
+        let needsBaseline = counterInterval.totals.isEmpty && selectedTab == .system && gpuInfo.nvrmRegistryID != nil
+        let (service, initial) = await Task.detached(priority: .utility) {
+            (AppleVTDService.read(), needsBaseline ? SystemAccess.readKernelTelemetry(includeDisplayCounters: true) : nil)
+        }.value
+        guard !Task.isCancelled, request == reloadID else { return }
+        if let initial, selectedTab == .system, counterInterval.totals.isEmpty {
+            kernel = initial
+            counterInterval.record(initial.displayCounters, at: ProcessInfo.processInfo.systemUptime,
+                                   kexts: loadedKexts, policy: initial.displayPolicy)
         }
         async let evidence = evidenceReader.read(kexts: loadedKexts, gpu: gpuInfo, force: force)
         if force || !hasLoadedSystemDiagnostics {
             async let binsTask: [DriverBinaryInfo] = Task.detached(priority: .utility) { SystemAccess.readDriverBinaries() }.value
             async let backupsTask: [BackupEntry] = Task.detached(priority: .utility) { SystemAccess.listBackups() }.value
             let (bins, bks) = await (binsTask, backupsTask)
-            guard request == reloadID else { return }
+            guard !Task.isCancelled, request == reloadID else { return }
             binaries = bins
             backups = bks
             hasLoadedSystemDiagnostics = true
         }
         let result = await evidence
-        guard request == reloadID else { return }
+        guard !Task.isCancelled, request == reloadID else { return }
         vtd = VTDDiagnostics(service: service, evidence: result, driver: driver)
     }
 
@@ -1512,6 +1528,7 @@ final class AppViewModel {
     }
 
     func shutdown() {
+        systemPageTask?.cancel()
         stop()
         if let running = demoProcess, running.isRunning {
             running.terminate()
