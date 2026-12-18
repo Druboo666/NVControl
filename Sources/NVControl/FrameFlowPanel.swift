@@ -234,11 +234,11 @@ private enum FlowStage: Int {
         case .marks: l.t("Đánh dấu đồng bộ", "Surface sync marks")
         case .waits: l.t("Chờ GPU", "GPU waits")
         case .flips: l.t("Đã xác nhận lật", "Confirmed flips")
-        case .binding: l.t("Gắn P010", "P010 binding")
+        case .binding: l.t("Gắn P010 → gửi", "P010 bind → commit")
         case .commit: l.t("Gửi lệnh CPU", "CPU submission")
         case .acceptance: l.t("Hàng đợi nhận", "Queue acceptance")
         case .completion: l.t("Xác nhận GPU", "GPU completion")
-        case .copy: l.t("Sao chép GPU", "GPU display copy")
+        case .copy: l.t("Sao chép đệm GPU", "GPU buffer copy")
         }
     }
 
@@ -271,8 +271,8 @@ private enum FlowStage: Int {
             return l.t("Các lần lật bộ đệm được xác nhận trên mọi đầu ra. Không đo ánh sáng màn hình.",
                        "Buffered flips confirmed across outputs. Panel scanout is unmeasured.")
         case .binding:
-            return l.t("Từ lúc gắn P010 đến khi gửi cùng lệnh. Dấu gạch ngang nếu thiếu mẫu.",
-                       "First observed P010 binding to commit of the same command. No matched video input is shown as a dash.")
+            return l.t("Chỉ tính sự kiện kết cấu 10 bit được ghép: từ khi quan sát gắn P010 đến khi gửi cùng lệnh. Không đo thời gian gắn, giải mã, trạng thái giải mã phần cứng hay tốc độ khung hình.",
+                       "Only matched 10-bit texture events: time from observed P010 binding to commit of the same command. Not binding or decode time, hardware decoding status, or video frame rate.")
         case .commit:
             return l.t("WindowServer gọi commit cho đến khi trả về. Bao gồm cả thời gian chờ trên luồng gọi.",
                        "WindowServer commit entry to return, including waits on the calling thread.")
@@ -284,8 +284,8 @@ private enum FlowStage: Int {
             return l.t("Từ lúc nhận đến khi quan sát hoàn thành. Chờ hàng rào trung bình \(wait).",
                        "Acceptance to observed completion. Mean fence wait \(wait).")
         case .copy:
-            return l.t("Thời gian sao chép thành công trung bình trên tất cả đầu ra. Không đo thời điểm màn hình phát sáng.",
-                       "Mean successful GPU copy across all outputs. Panel scanout is unmeasured.")
+            return l.t("Thời gian trung bình của các lần sao chép thành công trên đường bộ đệm GPU riêng. Số 0 không có nghĩa màn hình ngừng làm mới.",
+                       "Mean time for successful copies on the dedicated GPU buffer path across all outputs. Zero does not mean the display stopped refreshing.")
         }
     }
 }
@@ -361,17 +361,21 @@ private struct StageBoard: View {
         let reading = stage.reading(sample)
         let rate = reading.count.map { Double($0) / (sample?.interval?.seconds ?? 1) }
         let showsRate = !detailed && stage != .copy
+        let notSampled = stage == .binding && reading.ms == nil
+        let value = notSampled ? l.t("Chưa lấy được mẫu", "Not sampled")
+            : (showsRate ? rate.map { String(format: "%.1f /s", $0) } ?? "—" : l.ms(reading.ms))
         return Button {
             selection = stage
         } label: {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
                     Text(stage.name(l)).font(.system(size: 12, weight: .medium))
+                        .lineLimit(1).minimumScaleFactor(0.75)
                     Spacer()
-                    if stage != stages.last { Image(systemName: "arrow.right").foregroundStyle(NVTheme.textSecondary) }
+                    if stage != .binding && stage != stages.last { Image(systemName: "arrow.right").foregroundStyle(NVTheme.textSecondary).accessibilityHidden(true) }
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(showsRate ? rate.map { String(format: "%.1f /s", $0) } ?? "—" : l.ms(reading.ms))
+                    Text(value)
                         .font(.system(size: 16, weight: .semibold, design: .rounded))
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
@@ -388,6 +392,8 @@ private struct StageBoard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(stage.name(l))
+        .accessibilityValue(!showsRate && reading.count != nil ? value + " · ×" + String(reading.count ?? 0) : value)
         .accessibilityAddTraits(selection == stage ? .isSelected : [])
     }
 }
@@ -461,8 +467,11 @@ private struct FlowDisplayList: View {
                     Spacer()
                     StatusPill(text: l.t("Chưa khớp đầu ra", "Output not mapped"))
                 } else {
-                    rate(l.t("Sao chép GPU", "GPU display copy"), out?.copies.map { Double($0) / seconds })
-                        .help(copyActivityHelp(interval?.copyActivity(d)))
+                    let copyStatus = copyActivityHelp(interval?.copyActivity(d))
+                    rate(l.t("Sao chép đệm GPU", "GPU buffer copy"), out?.copies.map { Double($0) / seconds })
+                        .help(copyStatus)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityHint(copyStatus)
                     FlowRibbon(rate: frequency, running: active, tint: .cyan)
                     rate(l.t("Đã xác nhận lật", "Confirmed flips"), frequency)
                     Divider().frame(height: 26)

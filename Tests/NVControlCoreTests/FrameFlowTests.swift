@@ -10,6 +10,22 @@ final class FrameFlowTests: XCTestCase {
         .init(identity: screen(n).identity, name: "Test \(n)", head: head, registry: UInt64(1800+n), gpu: gpu)
     }
 
+    func testFramePathWordingAndMeasuredZero() {
+        let zh = ChineseStrings.table
+        XCTAssertEqual(zh["P010 bind → commit"], "P010 绑定 → 提交")
+        XCTAssertEqual(zh["Not sampled"], "本次未采到")
+        XCTAssertEqual(zh["GPU buffer copy"], "GPU 缓冲拷贝")
+        XCTAssertTrue(zh["Only matched 10-bit texture events: time from observed P010 binding to commit of the same command. Not binding or decode time, hardware decoding status, or video frame rate."]?.contains("不表示硬解") == true)
+        var measured = FlowTimings.Measurement()
+        XCTAssertNil(measured.mean)
+        measured.add(0)
+        XCTAssertEqual(measured.mean, 0)
+        XCTAssertEqual(measured.count, 1)
+        measured.add(0.42)
+        XCTAssertEqual(measured.mean, 0.21)
+        XCTAssertEqual(measured.count, 2)
+    }
+
     func testSingleAndMultipleDisplaysAreMappedByIdentityNotOrder() {
         for count in 1...8 {
             let screens = (0..<count).map { screen($0) }
