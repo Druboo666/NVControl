@@ -108,7 +108,7 @@ public struct DriverSettings: Sendable {
             case "gpu-boost" where !canWriteBoost: continue
             case "nvenc-dynamic-boost":
                 guard metalInstalled, gpu.architecture == .ampere, gpu.nvrmRegistryID != nil,
-                      gpu.chipCodename?.uppercased().hasPrefix("GA102") == true,
+                      gpu.name.range(of: "(NVK GA102", options: .caseInsensitive) != nil,
                       keys.contains(Self.dynamicEncodeMarker),
                       Self.canOverrideBoost(in: text, key: Self.dynamicEncodeKey) else { continue }
             case "dlss", "dlss-preset", "dlss-rr", "dlss-fg":
