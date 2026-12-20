@@ -90,30 +90,35 @@ struct VTDGroupRow: View {
     }
 }
 
-struct StutterTroubleshootingRows: View {
+struct StutterTroubleshootingCard: View {
     let viewModel: AppViewModel
     private var l: L10n { viewModel.l10n }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(l.t("Khắc phục giật hình", "Stutter troubleshooting"))
-                .font(.system(size: 13, weight: .semibold))
-            Text(l.t("Chỉ đổi một mục mỗi lần. Bấm Áp dụng rồi đăng xuất và đăng nhập lại.",
-                     "Change one option at a time. Apply, then log out and back in."))
-                .foregroundStyle(NVTheme.textSecondary)
-            if let driver = viewModel.driver {
-                let proposed = viewModel.currentPlan?.newConfText ?? viewModel.rawConfText
-                ForEach(DriverCatalog.stutterControls) { descriptor in
-                    Rectangle().fill(NVTheme.hairline).frame(height: 1)
-                    row(descriptor, driver: driver, proposed: proposed)
-                }
-            } else {
-                Text(l.t("Đang đọc cấu hình trình điều khiển", "Reading driver settings"))
+        ProGroupCard(title: l.t("Khắc phục giật hình", "Stutter troubleshooting"), icon: "waveform.path.ecg") {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(l.t("Chỉ đổi một mục mỗi lần. Bấm Áp dụng rồi đăng xuất và đăng nhập lại.",
+                         "Change one option at a time. Apply, then log out and back in."))
+                    .font(.system(size: 11.5))
                     .foregroundStyle(NVTheme.textSecondary)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                if let driver = viewModel.driver {
+                    let proposed = viewModel.currentPlan?.newConfText ?? viewModel.rawConfText
+                    ForEach(DriverCatalog.stutterControls) { descriptor in
+                        Rectangle().fill(NVTheme.hairline).frame(height: 1).padding(.leading, 16)
+                        row(descriptor, driver: driver, proposed: proposed)
+                    }
+                } else {
+                    Text(l.t("Đang đọc cấu hình trình điều khiển", "Reading driver settings"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(NVTheme.textSecondary)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 12)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
     }
 
     private func row(_ descriptor: SettingDescriptor, driver: DriverSettings, proposed: String) -> some View {
@@ -122,18 +127,20 @@ struct StutterTroubleshootingRows: View {
         let configured = driver.windowServerValue(id, in: proposed)
         let enabledValue = DriverCatalog.troubleshootingEnabledValue(for: id)
         let editable = viewModel.canEdit(id) && enabledValue != nil
-        return HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title(id))
-                    .font(.system(size: 13, weight: .medium))
+        let displayTitle = "\(title(id)) (\(descriptor.key))"
+        return HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 7) {
+                    Text(displayTitle)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(NVTheme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    EffectTag(effect: descriptor.effect, l10n: l)
+                }
                 Text(description(id))
                     .font(.system(size: 11.5))
                     .foregroundStyle(NVTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Label(l.t("Có hiệu lực sau khi áp dụng và đăng nhập lại. Không cần khởi động lại.",
-                          "Applies after saving and logging back in. No reboot required."), systemImage: "person.crop.circle")
-                    .font(.system(size: 11))
-                    .foregroundStyle(NVTheme.textSecondary)
                 if !driver.supportedIDs.contains(id) {
                     Text(l.t("Không thể chỉnh tùy chọn này cho trình điều khiển hoặc cấu hình hiện tại.",
                              "Not editable with the current driver or configuration."))
@@ -153,9 +160,10 @@ struct StutterTroubleshootingRows: View {
                     }
                 }
             }
-            Spacer(minLength: 8)
+            .font(.system(size: 11.5))
+            Spacer(minLength: 16)
             VStack(alignment: .trailing, spacing: 6) {
-                Toggle(title(id), isOn: Binding(get: {
+                Toggle(displayTitle, isOn: Binding(get: {
                     enabledValue != nil && configured == enabledValue
                 }, set: { on in
                     if let enabledValue {
@@ -175,6 +183,8 @@ struct StutterTroubleshootingRows: View {
             }
             .fixedSize(horizontal: true, vertical: false)
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
         .help(descriptor.key)
     }
 

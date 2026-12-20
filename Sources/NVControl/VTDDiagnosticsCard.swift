@@ -28,6 +28,7 @@ struct VTDDiagnosticsCard: View {
                 }
             }
             WindowServerPolicyCard(viewModel: viewModel)
+            StutterTroubleshootingCard(viewModel: viewModel)
             DisplayDiagnosticsCard(viewModel: viewModel)
         }
     }
@@ -96,8 +97,6 @@ private struct WindowServerPolicyCard: View {
         ProGroupCard(title: l.t("Chính sách WindowServer", "WindowServer policies"), icon: "slider.horizontal.3") {
             VStack(alignment: .leading, spacing: 0) {
                 VTDGroupRow(viewModel: viewModel)
-                policyDivider
-                StutterTroubleshootingRows(viewModel: viewModel)
                 policyDivider
                 DisclosureGroup(l.t("Điều kiện và hoạt động", "Conditions and runtime records")) {
                     if let diagnostics = viewModel.vtd {
