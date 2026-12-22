@@ -1321,7 +1321,7 @@ public enum SystemAccess {
         previous="$work/previous.app"
         trap 'if [ ! -e "$previous" ] && [ ! -L "$previous" ]; then /bin/rm -rf "$work"; fi' EXIT
         /usr/bin/ditto --norsrc --noextattr --qtn \(shellSingleQuote(source.path)) "$next"
-        /usr/bin/codesign --verify --deep --strict -R='identifier "io.github.geekaudio.NVControl"' "$next"
+        /usr/bin/codesign --verify --deep --strict -R='identifier "io.github.xnpty.NVControl"' "$next"
         if [ "$(/usr/bin/id -u)" = 0 ]; then /usr/sbin/chown -R root:admin "$next"; fi
         if [ -L "$dst" ]; then exit 1; fi
         if [ -e "$dst" ]; then /bin/mv "$dst" "$previous" || exit 77; fi

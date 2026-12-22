@@ -392,10 +392,11 @@ final class AppViewModel {
             return
         }
         guard !showReviewSheet, !isInstallingUpdate, !hasPendingChanges, canSelect(preset) else {
-            showToast(isError: true) {
-                $0.t("Không thể chọn cấu hình nhanh. Hãy kiểm tra các thay đổi và trình điều khiển.",
-                     "Quick preset unavailable. Check pending changes and driver support.")
-            }
+            showToast(
+                l10n.t("Không thể chọn cấu hình nhanh. Hãy kiểm tra các thay đổi và trình điều khiển.",
+                       "Quick preset unavailable. Check pending changes and driver support."),
+                isError: true
+            )
             return
         }
         selectedTab = .dashboard
