@@ -39,7 +39,7 @@ You need **macOS 15 or later on Intel (x86_64)** and a compatible NVIDIA GPU. In
 2. Open NVControl. Check the driver status in the sidebar and the GPU name in **Overview**. Press **⌘R** to rescan after a driver change.
 3. To try a preset, choose **Balanced** and open **Review & Apply**. Compare the old and new values. Apply them with administrator approval, or cancel the review and choose **Discard**.
 
-The app starts in English. Use the globe at the bottom of the sidebar to switch to **Tiếng Việt**, **বাংলা**, **Русский** or **简体中文**. NVControl remembers your choice.
+The app starts in English. Open **System → NVControl App Preferences → Language** to switch to **Tiếng Việt**, **বাংলা**, **Русский** or **简体中文**. NVControl remembers your choice.
 
 ## Find a control
 
