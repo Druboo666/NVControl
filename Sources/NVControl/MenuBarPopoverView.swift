@@ -25,7 +25,8 @@ struct MenuBarPopoverView: View {
                         .foregroundStyle(NVTheme.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                         .help(viewModel.gpuInfo.displayName)
-                    Text(l.archLabel(viewModel.gpuInfo.architecture))
+                    Text(l.archLabel(viewModel.gpuInfo.architecture)
+                         + (viewModel.menuSensors.usesSMC ? " · SMCNvidiaGPU" : ""))
                         .font(.system(size: 10.5))
                         .foregroundStyle(NVTheme.textSecondary)
                 }
@@ -187,9 +188,6 @@ struct MenuBarPopoverView: View {
                 .buttonStyle(PanelActionStyle(selected: true))
                 .keyboardShortcut("o", modifiers: .command)
                 Spacer()
-                if viewModel.menuSensors.usesSMC {
-                    Text("+ SMC").font(.caption2).foregroundStyle(NVTheme.textSecondary)
-                }
                 Button { onAction("quit") } label: {
                     Label(l.t("Thoát", "Quit"), systemImage: "power")
                         .font(.system(size: 11.5, weight: .medium))

@@ -61,6 +61,11 @@ extension MenuSensors {
         }
         let measured = history.readings(device: accelerator, token: fields["fan_sample"].flatMap(UInt64.init), slots: slots)
         if !measured.isEmpty { fans = measured }
+        // EVGA iCX2 cards: the card's own controller drives fans 2 and 3, and the driver's other slots repeat fan 1.
+        if let first = slots[0], (0...30_000).contains(first),
+           let second = number("icx_fan_2_rpm", 0...30_000), let third = number("icx_fan_3_rpm", 0...30_000) {
+            fans = [.init(id: 0, rpm: first), .init(id: 1, rpm: Int(second)), .init(id: 2, rpm: Int(third))]
+        }
         return true
     }
 }

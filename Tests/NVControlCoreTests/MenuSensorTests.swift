@@ -129,6 +129,21 @@ final class MenuSensorTests: XCTestCase {
         XCTAssertEqual(s.fans.map(\.id), [2])
     }
 
+    func testEvgaIcxCardShowsAllThreeFansEvenWhenStopped() {
+        let header = "sensors_version 1\nnvaccel_registry_id 8\npci_registry_id 4\nfan_sample 6\n"
+        func fans(_ text: String) -> [MenuSensors.Fan] {
+            var history = MenuFanHistory()
+            var s = MenuSensors()
+            XCTAssertTrue(s.acceptSensorReport(header + text, accelerator: 8, pci: 4, history: &history))
+            return s.fans
+        }
+        let stopped = fans("fan_slot_0_raw_rpm 0\nfan_slot_1_raw_rpm 0\nicx_fan_2_rpm 0\nicx_fan_3_rpm 0")
+        XCTAssertEqual(stopped.map(\.id), [0, 1, 2])
+        XCTAssertEqual(stopped.map(\.rpm), [0, 0, 0])
+        XCTAssertEqual(fans("fan_slot_0_raw_rpm 700\nfan_slot_1_raw_rpm 700\nicx_fan_2_rpm 690\nicx_fan_3_rpm 540").map(\.rpm), [700, 690, 540])
+        XCTAssertTrue(fans("fan_slot_0_raw_rpm 0\nicx_fan_2_rpm 690").isEmpty)
+    }
+
     func testOnlyAFreshZeroOnAnObservedControllerCanIndicateAStop() {
         var history = MenuFanHistory()
         XCTAssertTrue(history.readings(device: 1, token: 2, slots: [0: 0]).isEmpty)

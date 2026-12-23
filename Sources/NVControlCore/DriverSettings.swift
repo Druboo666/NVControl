@@ -5,6 +5,8 @@ import Foundation
 public struct DriverSettings: Sendable {
     static let dynamicEncodeKey = "NVMTL_NVENC_DYNAMIC_BOOST"
     static let dynamicEncodeMarker = "NVMTL_NVENC_DYNAMIC_BOOST_ABI_V1"
+    /// Only a plugin with this string pairs the companion with the Turing encoder on TU104 (RTX 2080).
+    static let dynamicEncodeTU104 = "NVMTL_NVENC_DYNAMIC_BOOST_TU104_V1"
     static let dynamicEncodeCompanion = "/Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS/libnvenc_dynamic_boost.dylib"
 
     static let metal = "/Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS/NVMTLDriver"
@@ -107,8 +109,10 @@ public struct DriverSettings: Sendable {
             switch d.id {
             case "gpu-boost" where !canWriteBoost: continue
             case "nvenc-dynamic-boost":
-                guard metalInstalled, gpu.architecture == .ampere, gpu.nvrmRegistryID != nil,
-                      gpu.name.range(of: "(NVK GA102", options: .caseInsensitive) != nil,
+                let ga102 = gpu.architecture == .ampere && gpu.name.range(of: "(NVK GA102", options: .caseInsensitive) != nil
+                let tu104 = gpu.architecture == .turing && gpu.name.range(of: "(NVK TU104", options: .caseInsensitive) != nil
+                    && keys.contains(Self.dynamicEncodeTU104)
+                guard metalInstalled, ga102 || tu104, gpu.nvrmRegistryID != nil,
                       keys.contains(Self.dynamicEncodeMarker),
                       Self.canOverrideBoost(in: text, key: Self.dynamicEncodeKey) else { continue }
             case "dlss", "dlss-preset", "dlss-rr", "dlss-fg":
@@ -214,6 +218,7 @@ public struct DriverSettings: Sendable {
                recognizedKeys(in: data, candidates: contract, standalone: true) == contract,
                recognizedKeys(in: companion, candidates: [dynamicEncodeMarker], standalone: true).contains(dynamicEncodeMarker) {
                 keys.insert(dynamicEncodeMarker)
+                keys.formUnion(recognizedKeys(in: data, candidates: [dynamicEncodeTU104], standalone: true))
             }
         }
         let boostKey = "NVRM_610_BOOST"

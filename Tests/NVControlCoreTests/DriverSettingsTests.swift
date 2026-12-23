@@ -167,6 +167,15 @@ final class DriverSettingsTests: XCTestCase {
         let enabled = try inspect(metal: [key, marker], companion: [marker], config: original, gpu: ampere)
         XCTAssertTrue(enabled.supportedIDs.contains(id))
         XCTAssertTrue(enabled.permits(plan))
+        var turing = ampere
+        turing.architecture = .turing
+        turing.name = "NVIDIA GeForce RTX 2080 (NVMTL over NVIDIA GeForce RTX 2080 (NVK TU104-A))"
+        let tu104 = DriverSettings.dynamicEncodeTU104
+        XCTAssertFalse(try inspect(metal: [key, marker], companion: [marker], config: original, gpu: turing).supportedIDs.contains(id))
+        XCTAssertFalse(try inspect(metal: [key, marker, tu104], config: original, gpu: turing).supportedIDs.contains(id))
+        XCTAssertTrue(try inspect(metal: [key, marker, tu104], companion: [marker], config: original, gpu: turing).permits(plan))
+        turing.name = "NVIDIA GeForce RTX 2070 (NVK TU106-A)"
+        XCTAssertFalse(try inspect(metal: [key, marker, tu104], companion: [marker], config: original, gpu: turing).supportedIDs.contains(id))
         let applied = try XCTUnwrap(plan.newConfText)
         XCTAssertEqual(ConfigEngine.confGetAny(from: applied, key: "NVRM_610_BOOST"), "0")
         XCTAssertTrue(try inspect(metal: [key, marker], companion: [marker], config: applied, gpu: ampere).verifies(plan))
