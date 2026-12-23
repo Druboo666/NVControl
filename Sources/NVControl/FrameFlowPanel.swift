@@ -176,7 +176,7 @@ struct FrameFlowPanel: View {
             Toggle(l.t("Đo chi tiết", "Detailed timing"), isOn: Binding(
                 get: { model.timings }, set: { model.timings = $0; stage = $0 ? .commit : .copy; model.reset() }
             ))
-            .toggleStyle(.switch).controlSize(.mini).tint(NVTheme.accent)
+            .toggleStyle(CompactSwitchStyle(showsLabel: true))
             .disabled(model.paused)
             .help(l.t("Đọc nhật ký WindowServer khi mở cửa sổ này, có thể tăng tải CPU.",
                       "Reads WindowServer timing logs while open. May increase CPU use."))

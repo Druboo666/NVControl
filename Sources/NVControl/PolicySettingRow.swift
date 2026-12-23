@@ -170,9 +170,7 @@ struct StutterTroubleshootingCard: View {
                         viewModel.setValue(on ? enabledValue : "0", for: id)
                     }
                 }))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .tint(NVTheme.accent)
+                .toggleStyle(CompactSwitchStyle())
                 .disabled(!editable)
                 Button(l.t("Mặc định trình điều khiển", "Driver Default")) {
                     viewModel.setValue(nil, for: id)

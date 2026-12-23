@@ -136,6 +136,45 @@ struct EffectTag: View {
     }
 }
 
+/// Use the same visual size across macOS versions, with extra room for clicks.
+struct CompactSwitchStyle: ToggleStyle {
+    var showsLabel = false
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                if showsLabel {
+                    configuration.label
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(NVTheme.textPrimary)
+                }
+                Capsule()
+                    .fill(configuration.isOn ? NVTheme.accent : NVTheme.controlActive)
+                    .frame(width: 36, height: 18)
+                    .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                        Circle()
+                            .fill(.white)
+                            .frame(width: 14, height: 14)
+                            .shadow(color: .black.opacity(0.16), radius: 1, y: 1)
+                            .padding(2)
+                    }
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isOn)
+            }
+            .frame(minWidth: 42, minHeight: 24)
+            .contentShape(Rectangle())
+            .opacity(isEnabled ? 1 : 0.45)
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation {
+            Toggle(configuration).labelsHidden().toggleStyle(.switch)
+        }
+    }
+}
+
 struct ProPillSelector: View {
     let options: [(id: String, label: String)]
     @Binding var selection: String
@@ -154,8 +193,8 @@ struct ProPillSelector: View {
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(active ? NVTheme.textPrimary : NVTheme.textSecondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(active ? NVTheme.controlActive : Color.clear)
@@ -167,7 +206,7 @@ struct ProPillSelector: View {
             }
         }
         .fixedSize(horizontal: true, vertical: false)
-        .padding(3)
+        .padding(2)
         .background(NVTheme.canvasBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
