@@ -261,11 +261,12 @@ struct MenuBarPopoverView: View {
         }
         let fans = sensors.fanReadings
         let allStopped = fans.count > 1 && !sensors.fans.isEmpty && fans.allSatisfy { $0.rpm == 0 }
-        let rpm = allStopped ? "\(fans.count) × " + l.t("Dừng", "Stopped") : fans.map { fan in
+        let rpm = allStopped ? "\(fans.count) × " + l.t("Dừng", "Stopped")
+            : fans.count > 2 ? fans.map { String($0.rpm) }.joined(separator: " · ") + " RPM" : fans.map { fan in
             let prefix = fans.count > 1 || fan.id > 0 ? "#\(fan.id + 1) " : ""
             let stopped = fan.rpm == 0 && !sensors.fans.isEmpty
-            return prefix + (stopped ? l.t("Dừng", "Stopped") : fans.count > 2 ? "\(fan.rpm)" : "\(fan.rpm) RPM")
-        }.joined(separator: fans.count > 2 ? " · " : "  ·  ") + (fans.count > 2 ? " RPM" : "")
+            return prefix + (stopped ? l.t("Dừng", "Stopped") : "\(fan.rpm) RPM")
+        }.joined(separator: "  ·  ")
         func pct(_ value: Int?) -> String { value.map { "\($0)%" } ?? "—" }
         let watts = sensors.averagePowerW.map { String(format: "%.1f W", $0) }
         // Keep the rows in the same slots even when a sensor misses an update.
