@@ -50,6 +50,26 @@ struct SystemView: View {
     private var appPreferencesSection: some View {
         ProGroupCard(title: l.t("Cài đặt ứng dụng NVControl", "NVControl App Preferences"), icon: "app.badge") {
             VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    Label(l.t("Ngôn ngữ", "Language"), systemImage: "globe")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(NVTheme.textPrimary)
+                    Spacer()
+                    Picker(l.t("Ngôn ngữ", "Language"), selection: $viewModel.language) {
+                        ForEach(AppLanguage.allCases) { language in
+                            Text(verbatim: language.displayName).tag(language)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .fixedSize()
+                    .frame(minWidth: 142, alignment: .trailing)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                Rectangle().fill(NVTheme.hairline).frame(height: 1).padding(.leading, 16)
+
                 // Install to /Applications row
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
