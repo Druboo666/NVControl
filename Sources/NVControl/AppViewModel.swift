@@ -372,7 +372,7 @@ final class AppViewModel {
     }
 
     func pollMenuSensors() async {
-        var sampler = MenuSensorSampler(helper: SystemAccess.locateSmiBinary())
+        var sampler = MenuSensorSampler(helper: SystemAccess.locateSmiBinary(), continuing: menuSensors)
         while !Task.isCancelled {
             let readings = await sampler.sample(for: gpuInfo)
             guard !Task.isCancelled else { return }

@@ -74,8 +74,10 @@ public struct MenuSensorSampler: Sendable {
     private let helper: String?
     private let acceptsRegistryID: Bool
     private var history = MenuFanHistory()
+    private var previous: MenuSensors?
 
-    public init(helper fallback: String?) {
+    public init(helper fallback: String?, continuing recent: MenuSensors? = nil) {
+        previous = recent
         let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/nvmtl-smi").path
         let helper = FileManager.default.isExecutableFile(atPath: bundled) ? bundled : fallback
         self.helper = helper
@@ -108,7 +110,10 @@ public struct MenuSensorSampler: Sendable {
             history = MenuFanHistory()
         }
         sensors.supplement(singleGPU: single) { SystemAccess.readSysctlInt32($0).map(Int.init) }
-        sensors.sampledAt = Date()
+        let now = Date()
+        sensors.averagePower(following: previous, now: now)
+        sensors.sampledAt = now
+        previous = sensors
         return sensors
     }
 }

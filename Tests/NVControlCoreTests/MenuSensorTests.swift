@@ -129,6 +129,30 @@ final class MenuSensorTests: XCTestCase {
         XCTAssertEqual(s.fans.map(\.id), [2])
     }
 
+    func testAveragePowerUsesTheLastMinuteOnlyWithoutADriverAverage() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        func reading(_ watts: Double?, after previous: MenuSensors?, at seconds: Double, pci: UInt64 = 4) -> MenuSensors {
+            var s = MenuSensors()
+            s.acceleratorID = 8
+            s.pciID = pci
+            s.sample.powerW = watts
+            s.averagePower(following: previous, now: start.addingTimeInterval(seconds))
+            return s
+        }
+        let first = reading(20, after: nil, at: 0)
+        XCTAssertNil(first.averagePowerW)
+        let second = reading(40, after: first, at: 5)
+        XCTAssertEqual(second.averagePowerW, 30)
+        XCTAssertEqual(reading(nil, after: second, at: 10).averagePowerW, 30)
+        XCTAssertEqual(reading(60, after: second, at: 63).averagePowerW, 50)
+        XCTAssertNil(reading(60, after: second, at: 100).averagePowerW)
+        XCTAssertNil(reading(60, after: second, at: 10, pci: 5).averagePowerW)
+        var native = reading(60, after: nil, at: 10)
+        native.averagePowerW = 77
+        native.averagePower(following: second, now: start.addingTimeInterval(10))
+        XCTAssertEqual(native.averagePowerW, 77)
+    }
+
     func testEvgaIcxCardShowsAllThreeFansEvenWhenStopped() {
         let header = "sensors_version 1\nnvaccel_registry_id 8\npci_registry_id 4\nfan_sample 6\n"
         func fans(_ text: String) -> [MenuSensors.Fan] {

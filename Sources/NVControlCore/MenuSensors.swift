@@ -13,6 +13,12 @@ public struct MenuSensors: Equatable, Sendable, Codable {
     var acceleratorID: UInt64?
     var pciID: UInt64?
     public var averagePowerW: Double?
+    /// Instant power over the last minute, for cards whose driver reports no average (RTX 20).
+    struct PowerPoint: Equatable, Sendable, Codable {
+        let time: Date
+        let watts: Double
+    }
+    var powerHistory: [PowerPoint] = []
     public var fans: [Fan] = []
     public var memoryTemperature: Int?
     var registryMemoryTemperature: Bool = false
@@ -43,6 +49,17 @@ public struct MenuSensors: Equatable, Sendable, Codable {
         lanes = native.lanes ?? lanes
         sample = recent.sample.merged(withFallback: native.sample)
         sample.gpuUtilPct = native.sample.gpuUtilPct ?? sample.gpuUtilPct
+    }
+
+    /// The driver's own average always wins. Otherwise use the mean of at least two instant readings.
+    mutating func averagePower(following previous: Self?, now: Date) {
+        guard averagePowerW == nil else { return }
+        if let previous, previous.acceleratorID == acceleratorID, previous.pciID == pciID {
+            powerHistory = previous.powerHistory.filter { (0...60).contains(now.timeIntervalSince($0.time)) }
+        }
+        if let watts = sample.powerW { powerHistory.append(PowerPoint(time: now, watts: watts)) }
+        guard powerHistory.count > 1 else { return }
+        averagePowerW = powerHistory.reduce(0) { $0 + $1.watts } / Double(powerHistory.count)
     }
 
     public var link: String? {
