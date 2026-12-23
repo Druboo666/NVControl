@@ -424,15 +424,13 @@ struct PerformanceView: View {
                             if viewModel.isTogglingGameMode {
                                 ProgressView().controlSize(.small)
                             } else {
-                                Toggle("", isOn: Binding(
+                                Toggle(l.t("Tự động tối ưu CPU & GPU khi chơi game (NullMoth Game Mode)", "Automatic Game Mode Service & GPU Scheduling"), isOn: Binding(
                                     get: { activeRunning },
                                     set: { next in
                                         Task { await viewModel.setNullMothGameModeEnabled(next) }
                                     }
                                 ))
-                                .labelsHidden()
-                                .toggleStyle(.switch)
-                                .tint(NVTheme.accent)
+                                .toggleStyle(CompactSwitchStyle())
                             }
                         }
                         .padding(.horizontal, 16)
@@ -676,14 +674,13 @@ struct PerformanceView: View {
                         }
                     }
                     Spacer(minLength: 16)
-                    Toggle("", isOn: Binding(
+                    Toggle(l.t("Phục hồi màn hình sau Sleep S3 (nvrms3fix=1)", "Universal S3 Wake Recovery (nvrms3fix=1)"), isOn: Binding(
                         get: { s3FixDraftOn },
                         set: { next in
                             viewModel.setValue(next ? "1" : nil, for: "nvrm-s3-fix")
                         }
                     ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
+                    .toggleStyle(CompactSwitchStyle())
                     .disabled(!viewModel.canEdit("nvrm-s3-fix") || !s3.nvrmKextSupportsS3Fix)
                 }
                 .padding(.horizontal, 16)
@@ -1123,15 +1120,13 @@ struct PerformanceView: View {
                     .foregroundStyle(NVTheme.textSecondary)
             }
             Spacer(minLength: 16)
-            Toggle("", isOn: Binding(
+            Toggle(title, isOn: Binding(
                 get: { isOn },
                 set: { next in
                     Task { await viewModel.toggleLiveSysctl(name: sysctlName, enabled: next) }
                 }
             ))
-            .labelsHidden()
-            .toggleStyle(.switch)
-            .tint(NVTheme.accent)
+            .toggleStyle(CompactSwitchStyle())
             .disabled(viewModel.isApplying)
         }
         .padding(.horizontal, 16)
@@ -1261,15 +1256,13 @@ private struct LivePrezeroSysctlRow: View {
                     .foregroundStyle(NVTheme.textSecondary)
             }
             Spacer(minLength: 16)
-            Toggle("", isOn: Binding(
+            Toggle(l.t("Pool Pre-Zero VRAM (debug.nvrmfb_vram_prezero)", "VRAM Pre-Zero Pool (debug.nvrmfb_vram_prezero)"), isOn: Binding(
                 get: { isOn },
                 set: { next in
                     Task { await viewModel.toggleLiveSysctl(name: "debug.nvrmfb_vram_prezero", enabled: next) }
                 }
             ))
-            .labelsHidden()
-            .toggleStyle(.switch)
-            .tint(NVTheme.accent)
+            .toggleStyle(CompactSwitchStyle())
             .disabled(viewModel.isApplying)
         }
         .padding(.horizontal, 16)

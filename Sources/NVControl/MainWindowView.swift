@@ -40,11 +40,11 @@ struct MainWindowView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
+            HStack(spacing: 9) {
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable()
                     .interpolation(.high)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 28, height: 28)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 1) {
@@ -58,17 +58,20 @@ struct MainWindowView: View {
                 }
                 Spacer()
             }
-            .padding(.top, 38)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 18)
+            .padding(.top, 34)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 14)
 
-            VStack(spacing: 3) {
+            VStack(spacing: 4) {
                 ForEach(Array(SidebarTab.allCases.enumerated()), id: \.element.id) { index, tab in
-                    sidebarRow(tab)
+                    SidebarTabButton(title: l.tabTitle(tab), icon: tab.icon, number: index + 1,
+                                     selected: viewModel.selectedTab == tab) {
+                        viewModel.selectedTab = tab
+                    }
                         .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 12)
 
             Spacer()
 
@@ -118,37 +121,8 @@ struct MainWindowView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 14)
         }
-        .frame(width: 218)
+        .frame(width: 196)
         .background(NVTheme.sidebarBg)
-    }
-
-    private func sidebarRow(_ tab: SidebarTab) -> some View {
-        let selected = viewModel.selectedTab == tab
-        return Button {
-            // Animate the selection only, not the scroll view and its live content.
-            viewModel.selectedTab = tab
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: tab.icon)
-                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? NVTheme.accent : NVTheme.textSecondary)
-                    .frame(width: 18)
-                Text(l.tabTitle(tab))
-                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? NVTheme.textPrimary : NVTheme.textSecondary)
-                Spacer()
-            }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(selected ? Color.white.opacity(0.075) : Color.clear)
-            )
-            .contentShape(Rectangle())
-            .animation(.easeOut(duration: 0.14), value: selected)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     // MARK: - Main Workspace
@@ -343,6 +317,53 @@ struct MainWindowView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+    }
+}
+
+private struct SidebarTabButton: View {
+    let title: String
+    let icon: String
+    let number: Int
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .frame(width: 17)
+                    .foregroundStyle(selected ? NVTheme.accent : NVTheme.textSecondary)
+                Text(title)
+                    .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .foregroundStyle(selected || hovered ? NVTheme.textPrimary : Color.white.opacity(0.68))
+                Spacer(minLength: 0)
+                Text(verbatim: "⌘\(number)")
+                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(NVTheme.textSecondary)
+                    .opacity(hovered ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
+            .padding(.leading, 12)
+            .padding(.trailing, 9)
+            .frame(height: 32)
+            .background(selected ? NVTheme.accentSoft : Color.white.opacity(hovered ? 0.055 : 0),
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(alignment: .leading) {
+                Capsule().fill(NVTheme.accent).frame(width: 3, height: 16).opacity(selected ? 1 : 0)
+            }
+            .contentShape(Rectangle())
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: selected)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

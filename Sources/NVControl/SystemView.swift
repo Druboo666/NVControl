@@ -97,13 +97,11 @@ struct SystemView: View {
                             .foregroundStyle(NVTheme.textSecondary)
                     }
                     Spacer()
-                    Toggle("", isOn: Binding(
+                    Toggle(l.t("Tự khởi động cùng macOS", "Launch at Login"), isOn: Binding(
                         get: { viewModel.launchAtLoginEnabled },
                         set: { viewModel.setLaunchAtLogin($0) }
                     ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .tint(NVTheme.accent)
+                    .toggleStyle(CompactSwitchStyle())
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
@@ -212,13 +210,11 @@ struct SystemView: View {
                     .buttonStyle(.plain)
                     .disabled(viewModel.isCheckingUpdates)
 
-                    Toggle("", isOn: Binding(
+                    Toggle(l.t("Tự kiểm tra cập nhật khi mở NVControl", "Automatically check for updates on launch"), isOn: Binding(
                         get: { viewModel.autoCheckUpdates },
                         set: { viewModel.autoCheckUpdates = $0 }
                     ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .tint(NVTheme.accent)
+                    .toggleStyle(CompactSwitchStyle())
                     .help(l.t("Tự kiểm tra cập nhật khi mở NVControl", "Automatically check for updates on launch"))
                 }
                 .padding(.horizontal, 16)
