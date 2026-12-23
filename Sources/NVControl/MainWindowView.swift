@@ -77,31 +77,12 @@ struct MainWindowView: View {
 
             SidebarLiveGpuSummary(viewModel: viewModel)
 
-            // Bottom utility bar: Language + Menu Bar toggle
             HStack(spacing: 8) {
-                Menu {
-                    Picker(l.t("Ngôn ngữ", "Language"), selection: $viewModel.language) {
-                        ForEach(AppLanguage.allCases) { language in
-                            Text(verbatim: language.displayName).tag(language)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.inline)
-                } label: {
-                    Label(viewModel.language.displayName, systemImage: "globe")
-                        .labelStyle(.titleAndIcon)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(NVTheme.textPrimary)
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.visible)
-                .fixedSize()
-                .padding(.horizontal, 8)
-                .frame(height: 26)
-                .background(NVTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .accessibilityLabel(l.t("Ngôn ngữ", "Language"))
-                .accessibilityValue(viewModel.language.displayName)
-                .help(l.t("Ngôn ngữ", "Language"))
+                Text("NVControl v\(viewModel.currentVersionString)")
+                    .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
+                    .foregroundStyle(NVTheme.textSecondary)
+                    .lineLimit(1)
+                    .padding(.leading, 3)
 
                 Spacer()
 

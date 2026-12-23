@@ -11,17 +11,17 @@ struct MenuBarPopoverView: View {
     private var l: L10n { viewModel.l10n }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable()
                     .interpolation(.high)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 28, height: 28)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(viewModel.gpuInfo.displayName)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
                         .foregroundStyle(NVTheme.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                         .help(viewModel.gpuInfo.displayName)
@@ -29,7 +29,7 @@ struct MenuBarPopoverView: View {
                         .font(.system(size: 10.5))
                         .foregroundStyle(NVTheme.textSecondary)
                 }
-                Spacer()
+                Spacer(minLength: 2)
                 if gameModeActive {
                     Image(systemName: "gamecontroller.fill").foregroundStyle(NVTheme.accent)
                         .help(l.t("NullMoth Game Mode: Đang hoạt động", "NullMoth Game Mode: Active"))
@@ -48,12 +48,13 @@ struct MenuBarPopoverView: View {
                     NSPasteboard.general.clearContents()
                     copied = NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
                 } label: {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc").frame(width: 22, height: 24)
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .frame(width: 26, height: 24)
                 }
                 .help(l.t("Sao chép số đo", "Copy readings"))
                 .accessibilityLabel(l.t("Sao chép số đo", "Copy readings"))
-                .buttonStyle(.plain)
-                .foregroundStyle(copied ? NVTheme.accent : NVTheme.textSecondary)
+                .buttonStyle(PanelActionStyle(selected: copied))
                 .task(id: copied) {
                     guard copied else { return }
                     try? await Task.sleep(for: .seconds(1.5))
@@ -61,7 +62,7 @@ struct MenuBarPopoverView: View {
                 }
             }
 
-            HStack(spacing: 10) {
+            HStack(spacing: 4) {
                 let temp = viewModel.smi.temperatureC ?? 0
                 let tempTint: Color = temp >= 88 ? NVTheme.danger : (temp >= 78 ? NVTheme.warning : NVTheme.accent)
                 RadialGaugeView(
@@ -71,11 +72,11 @@ struct MenuBarPopoverView: View {
                     subText: instantPower,
                     progress: min(max((temp - 20) / 75.0, 0), 1),
                     tint: tempTint,
-                    size: 84
+                    size: 74
                 )
                 .minimumScaleFactor(0.8)
 
-                Rectangle().fill(NVTheme.hairline).frame(width: 1, height: 80)
+                Rectangle().fill(NVTheme.hairline).frame(width: 1, height: 72)
 
                 let util = Double(viewModel.smi.gpuUtilPct ?? 0)
                 RadialGaugeView(
@@ -85,33 +86,36 @@ struct MenuBarPopoverView: View {
                     subText: loadSubtitle,
                     progress: min(max(util / 100.0, 0), 1),
                     tint: Color.white.opacity(0.75),
-                    size: 84
+                    size: 74
                 )
                 .minimumScaleFactor(0.8)
             }
-            .padding(.vertical, 8)
-            .background(NVTheme.surface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(NVTheme.hairline, lineWidth: 1))
+            .padding(.horizontal, 4)
+            .padding(.vertical, 6)
+            .panelSurface()
 
-            VStack(spacing: 8) {
+            VStack(spacing: 5) {
                 ForEach(rows) { row in
+                    if row.startsGroup { Divider().padding(.vertical, 2) }
                     HStack(spacing: 8) {
                         Image(systemName: row.symbol)
-                            .foregroundStyle(NVTheme.textTertiary)
+                            .foregroundStyle(NVTheme.textSecondary)
                             .frame(width: 14)
                             .accessibilityHidden(true)
-                        Text(row.title).foregroundStyle(NVTheme.textSecondary)
+                        Text(row.title).foregroundStyle(Color.white.opacity(0.68))
                         Spacer(minLength: 0)
                         Text(row.value)
                             .fontWeight(.medium)
                             .monospacedDigit()
+                            .minimumScaleFactor(0.9)
                             .multilineTextAlignment(.trailing)
                             .foregroundStyle(row.tint)
                     }
-                    .font(.system(size: 11))
+                    .font(.system(size: 11.5))
+                    .frame(minHeight: 15)
                     .accessibilityElement(children: .combine)
                 }
-                if !rows.isEmpty { Rectangle().fill(NVTheme.hairline).frame(height: 1) }
+                Divider().padding(.vertical, 2)
                 let wiredCap = viewModel.kernel.capWiredMiB
                 let wired = viewModel.kernel.wiredMiB
                 let hasLimit = wiredCap > 0 && viewModel.kernel.hasWiredReading
@@ -133,40 +137,35 @@ struct MenuBarPopoverView: View {
                         .foregroundStyle(viewModel.kernel.swapUsedMB >= 128 ? NVTheme.warning : NVTheme.textSecondary)
                 }
             }
-            .padding(11)
-            .background(NVTheme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(NVTheme.hairline, lineWidth: 1))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .panelSurface()
 
             VStack(alignment: .leading, spacing: 6) {
-                Text(l.t("Cấu hình nhanh", "Quick Presets"))
-                    .font(.system(size: 10.5, weight: .semibold))
+                Label(l.t("Cấu hình nhanh", "Quick Presets"), systemImage: "slider.horizontal.3")
+                    .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(NVTheme.textSecondary)
-                HStack(spacing: 6) {
+                    .padding(.leading, 3)
+                HStack(spacing: 3) {
                     ForEach(viewModel.presets.prefix(3)) { preset in
                         let active = viewModel.matchesPreset(preset)
                         Button {
                             onAction(preset.id)
                         } label: {
-                            Text(shortPresetLabel(preset))
-                                .font(.system(size: 11, weight: active ? .semibold : .regular))
-                                .foregroundStyle(active ? NVTheme.textPrimary : NVTheme.textSecondary)
+                            Label(shortPresetLabel(preset), systemImage: preset.icon)
+                                .font(.system(size: 11, weight: active ? .semibold : .medium))
                                 .lineLimit(1)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(active ? NVTheme.controlActive : NVTheme.surface)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .strokeBorder(active ? NVTheme.accent.opacity(0.6) : NVTheme.hairline, lineWidth: 1)
-                                )
+                                .minimumScaleFactor(0.8)
+                                .frame(maxWidth: .infinity, minHeight: 24)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PanelActionStyle(selected: active, grouped: true))
+                        .accessibilityAddTraits(active ? .isSelected : [])
                         .disabled(viewModel.driver != nil && !viewModel.canSelect(preset))
                         .help(l.t("Xem lại thay đổi trước khi áp dụng", "Review changes before applying"))
                     }
                 }
+                .padding(3)
+                .panelSurface()
             }
 
             HStack(spacing: 6) {
@@ -176,29 +175,32 @@ struct MenuBarPopoverView: View {
 
             Rectangle().fill(NVTheme.hairline).frame(height: 1)
 
-            HStack {
+            HStack(spacing: 8) {
                 Button(action: { onAction("open") }) {
-                    Text(l.t("Mở bảng điều khiển…", "Open NVControl…"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.black.opacity(0.85))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(NVTheme.accent, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    Label(l.t("Mở bảng điều khiển…", "Open NVControl…"), systemImage: "macwindow")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .padding(.horizontal, 10)
+                        .frame(height: 26)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PanelActionStyle(selected: true))
                 .keyboardShortcut("o", modifiers: .command)
                 Spacer()
                 if viewModel.menuSensors.usesSMC {
                     Text("+ SMC").font(.caption2).foregroundStyle(NVTheme.textSecondary)
                 }
-                Button(l.t("Thoát", "Quit")) { onAction("quit") }
-                    .keyboardShortcut("q", modifiers: .command)
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12))
-                    .foregroundStyle(NVTheme.textSecondary)
+                Button { onAction("quit") } label: {
+                    Label(l.t("Thoát", "Quit"), systemImage: "power")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .padding(.horizontal, 8)
+                        .frame(height: 26)
+                }
+                .keyboardShortcut("q", modifiers: .command)
+                .buttonStyle(PanelActionStyle(grouped: true))
             }
         }
-        .padding(14)
+        .padding(12)
         .frame(width: MenuPanel.width)
         .background(NVTheme.canvasBg)
         .preferredColorScheme(.dark)
@@ -210,12 +212,9 @@ struct MenuBarPopoverView: View {
                 .font(.system(size: 11.5, weight: .medium))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-                .foregroundStyle(action == "dlss" ? NVTheme.accent : NVTheme.textPrimary)
-                .frame(maxWidth: .infinity, minHeight: 28)
-                .background(NVTheme.surface, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(NVTheme.hairline))
+                .frame(maxWidth: .infinity, minHeight: 26)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PanelActionStyle())
         .help(title)
     }
 
@@ -243,6 +242,7 @@ struct MenuBarPopoverView: View {
         let symbol: String
         let value: String
         var tint = NVTheme.textPrimary
+        var startsGroup = false
         var id: String { symbol }
     }
 
@@ -276,10 +276,10 @@ struct MenuBarPopoverView: View {
                 value: temp ?? l.t("Không có dữ liệu", "Not reported"),
                 tint: temp == nil ? NVTheme.textSecondary : NVTheme.textPrimary),
             Row(title: l.t("Xung bộ nhớ", "Memory clock"), symbol: "waveform.path.ecg", value: clock ?? "—"),
-            Row(title: l.t("Giới hạn công suất", "Power limit"), symbol: "bolt", value: limit),
+            Row(title: l.t("Giới hạn công suất", "Power limit"), symbol: "bolt", value: limit, startsGroup: true),
             Row(title: l.t("Công suất trung bình", "Average GPU power"), symbol: "bolt.circle", value: watts ?? "—"),
             Row(title: l.t("Quạt GPU", "GPU fans"), symbol: "fan", value: rpm.isEmpty ? "—" : rpm),
-            Row(title: "PCIe", symbol: "point.3.connected.trianglepath.dotted", value: sensors.link ?? "—"),
+            Row(title: "PCIe", symbol: "point.3.connected.trianglepath.dotted", value: sensors.link ?? "—", startsGroup: true),
             Row(title: "NVENC / NVDEC", symbol: "film", value: "\(pct(smi.nvencUtilPct)) / \(pct(smi.nvdecUtilPct))")
         ]
     }
@@ -291,5 +291,34 @@ struct MenuBarPopoverView: View {
         case "low-latency": return l.t("Độ trễ thấp", "Low Lag")
         default: return l.presetName(preset)
         }
+    }
+}
+
+private extension View {
+    func panelSurface() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return background(NVTheme.surface, in: shape)
+            .overlay(shape.strokeBorder(NVTheme.hairline))
+    }
+}
+
+private struct PanelActionStyle: ButtonStyle {
+    var selected = false
+    var grouped = false
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let active = hovered && enabled
+        let fill = selected ? NVTheme.accentSoft : (grouped ? Color.clear : NVTheme.surface)
+        configuration.label
+            .foregroundStyle(selected ? NVTheme.accent : active ? NVTheme.textPrimary : Color.white.opacity(0.72))
+            .background(fill, in: shape)
+            .background(Color.white.opacity(configuration.isPressed ? 0.14 : active ? 0.07 : 0), in: shape)
+            .overlay(shape.strokeBorder(grouped ? Color.clear : NVTheme.hairline))
+            .contentShape(Rectangle())
+            .opacity(enabled ? 1 : 0.45)
+            .onHover { hovered = $0 }
     }
 }

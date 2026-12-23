@@ -28,7 +28,7 @@ Monitor temperature, power and GPU load while you work. Set a frame limit for on
 
 这是 [`GeekAudio/NVControl`](https://github.com/GeekAudio/NVControl) 维护的本地化分支，已同步上游 NVControl v2.1，并保留中文使用习惯、GeekAudio 更新源和驱动安装相关功能。
 
-- 支持 **简体中文、English、Tiếng Việt、বাংলা、Русский** 五种界面语言，侧边栏切换后立即生效。
+- 支持 **简体中文、English、Tiếng Việt、বাংলা、Русский** 五种界面语言，在「系统 → NVControl 应用设置 → 语言」切换后立即生效。侧栏底部显示应用版本号。
 - **菜单栏**左键、右键或按住 Control 点击都打开同一个实时监控小窗。再次点击、按 Esc 或点击外部收起。可复制读数、启动 DLSS 或光追测试，选择快速配置会在主窗口打开更改预览。确认前不会写入配置。
 - 小窗按当前 GPU 的 PCI 设备匹配显存占用和链路信息。显存占用取自 IOAccelerator，和 BAR1 已映射显存、显存控制器忙率分别显示。扩展传感器可提供分路风扇、平均功耗和显存温度，缺失读数显示为横线，显存温度没有有效数据时标注“未上报”。系统温度单位用于小窗。
 - 显存温度优先使用有效的 RUSD 读数。若固件未提供读数，小窗会读取所选显卡的 NVAccel 显存温度。该功能需要驱动提供对应数据。已在 RTX 3080（10DE:2206）上验证。
@@ -73,7 +73,7 @@ You need **macOS 15 or later on Intel (x86_64)** and a compatible NVIDIA GPU. In
 2. Open NVControl. Check the driver status in the sidebar and the GPU name in **Overview**. Press **⌘R** to rescan after a driver change.
 3. To try a preset, choose **Balanced** and open **Review & Apply**. Compare the old and new values. Apply them with administrator approval, or cancel the review and choose **Discard**.
 
-The app starts in English. Use the globe at the bottom of the sidebar to switch to **Tiếng Việt**, **বাংলা**, **Русский** or **简体中文**. NVControl remembers your choice.
+Open **System → NVControl App Preferences → Language** to choose **English**, **Tiếng Việt**, **বাংলা**, **Русский** or **简体中文**. NVControl remembers your choice. The sidebar shows the app version.
 
 ## Find a control
 
