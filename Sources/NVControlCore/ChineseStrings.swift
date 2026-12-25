@@ -6,6 +6,14 @@ public enum ChineseStrings {
     // MARK: - Interface
 
     static let interface: [String: String] = [
+        "Variable refresh": "可变刷新率",
+        "Full screen only": "仅全屏",
+        "Always": "始终",
+        "Running now": "正在运行",
+        "Fixed refresh rate": "固定刷新率",
+        "Waiting for a full-screen app": "等待全屏应用",
+        "Starts with the next frame": "从下一帧开始",
+        "Applies at once, no password needed. HDR and 10-bit color stay as they are. NVControl must be running in the menu bar.": "立即生效，无需密码。HDR 和 10-bit 色彩保持不变。NVControl 需在菜单栏中运行。",
         "GPU performance state: %@. P0 is the highest performance state; P8 is usually a light-load state. The driver changes states automatically. For idle power, check watts and memory clock.": "GPU 当前性能档位：%@。P0 是最高性能档，P8 通常是轻载档。驱动会自动换档。判断待机功耗，请同时看瓦数和显存频率。",
         "Stutter troubleshooting": "卡顿排查",
         "Change one option at a time. Apply, then log out and back in.": "每次只改一项。点应用后注销，再重新登录。",

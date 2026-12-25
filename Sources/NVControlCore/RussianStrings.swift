@@ -6,6 +6,14 @@ public enum RussianStrings {
     // MARK: - Interface
 
     static let interface: [String: String] = [
+        "Variable refresh": "Переменная частота обновления",
+        "Full screen only": "Только полный экран",
+        "Always": "Всегда",
+        "Running now": "Работает",
+        "Fixed refresh rate": "Постоянная частота",
+        "Waiting for a full-screen app": "Ожидание полноэкранного приложения",
+        "Starts with the next frame": "Включится со следующего кадра",
+        "Applies at once, no password needed. HDR and 10-bit color stay as they are. NVControl must be running in the menu bar.": "Применяется сразу, без пароля. HDR и 10-битный цвет не меняются. NVControl должен быть запущен в строке меню.",
         "GPU performance state: %@. P0 is the highest performance state; P8 is usually a light-load state. The driver changes states automatically. For idle power, check watts and memory clock.": "Текущее состояние производительности GPU: %@. P0 — максимальная производительность, P8 — обычно лёгкая нагрузка. Драйвер меняет состояние автоматически. Для оценки потребления в простое смотрите мощность и частоту памяти.",
         "Stutter troubleshooting": "Устранение рывков",
         "Change one option at a time. Apply, then log out and back in.": "Меняйте по одному параметру. Примените изменения, затем выйдите из сеанса и войдите снова.",

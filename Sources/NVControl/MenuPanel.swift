@@ -1,4 +1,5 @@
 import AppKit
+import NVControlCore
 import SwiftUI
 
 /// A separate process keeps the menu agent free of persistent Metal allocations.
@@ -43,7 +44,7 @@ final class MenuPanel: NSPanel {
         contentViewController = host
         // Pick a stable height once, before ordering the window on screen.
         // Short displays and extra fan controllers can scroll inside the panel.
-        resize(to: Self.height)
+        resize(to: Self.height + (VRRDriver.isAvailable ? VRRControl.panelHeight : 0))
         outsideClick = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
             [weak self] _ in self?.close()
         }

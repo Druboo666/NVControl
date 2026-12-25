@@ -141,6 +141,8 @@ struct MenuBarPopoverView: View {
             .padding(.vertical, 10)
             .panelSurface()
 
+            VRRControl(l: l, compact: true)
+
             VStack(alignment: .leading, spacing: 6) {
                 Label(l.t("Cấu hình nhanh", "Quick Presets"), systemImage: "slider.horizontal.3")
                     .font(.system(size: 11.5, weight: .semibold))
@@ -294,7 +296,7 @@ struct MenuBarPopoverView: View {
     }
 }
 
-private extension View {
+extension View {
     func panelSurface() -> some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         return background(NVTheme.surface, in: shape)
