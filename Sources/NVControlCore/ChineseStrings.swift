@@ -6,6 +6,14 @@ public enum ChineseStrings {
     // MARK: - Interface
 
     static let interface: [String: String] = [
+        "Variable refresh": "可变刷新率",
+        "Full screen only": "仅全屏",
+        "Always": "始终",
+        "Running now": "正在运行",
+        "Fixed refresh rate": "固定刷新率",
+        "Waiting for a full-screen app": "等待全屏应用",
+        "Starts with the next frame": "从下一帧开始",
+        "Applies at once, no password needed. HDR and 10-bit color stay as they are. NVControl must be running in the menu bar.": "立即生效，无需密码。HDR 和 10-bit 色彩保持不变。NVControl 需在菜单栏中运行。",
         // Sidebar, window and toolbar
         "Language": "语言",
         "Detecting driver…": "正在检测驱动…",

@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var statusItem: NSStatusItem?
     private var statusMenu: NSMenu?
     private var agentPollTask: Task<Void, Never>?
+    private let vrrWatcher = VRRWatcher()
     private var agentSmiPath: String?
     private var agentLanguage: AppLanguage = .en
     private var agentMenuBarMode: MenuBarDisplayMode = .tempAndUtil
@@ -193,6 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         agentSmiPath = SystemAccess.locateSmiBinary()
         setupMenuBarAgent()
         updateAgentPollingLoop()
+        vrrWatcher.start()
 
         if CommandLine.arguments.contains("--demo-rt") {
             launchMenuDemo(modeArg: "--demo-rt")
@@ -311,6 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         } else {
             agentPollTask?.cancel()
             agentPollTask = nil
+            vrrWatcher.stop()
             if let ui = uiWindowProcess, ui.isRunning {
                 ui.terminate()
             }

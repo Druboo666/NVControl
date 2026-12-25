@@ -10,6 +10,14 @@ public enum BanglaStrings {
     // MARK: - Interface
 
     static let interface: [String: String] = [
+        "Variable refresh": "ভ্যারিয়েবল রিফ্রেশ",
+        "Full screen only": "শুধু ফুল স্ক্রিনে",
+        "Always": "সব সময়",
+        "Running now": "এখন চলছে",
+        "Fixed refresh rate": "নির্দিষ্ট রিফ্রেশ রেট",
+        "Waiting for a full-screen app": "ফুল-স্ক্রিন অ্যাপের অপেক্ষায়",
+        "Starts with the next frame": "পরের ফ্রেম থেকে শুরু হবে",
+        "Applies at once, no password needed. HDR and 10-bit color stay as they are. NVControl must be running in the menu bar.": "সঙ্গে সঙ্গে কার্যকর হয়, পাসওয়ার্ড লাগে না। HDR ও 10-bit রঙ অপরিবর্তিত থাকে। NVControl মেনু বারে চালু থাকতে হবে।",
         // Sidebar, window and toolbar
         "Language": "ভাষা",
         "Detecting driver…": "ড্রাইভার খোঁজা হচ্ছে…",

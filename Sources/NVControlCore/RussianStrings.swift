@@ -6,6 +6,14 @@ public enum RussianStrings {
     // MARK: - Interface
 
     static let interface: [String: String] = [
+        "Variable refresh": "Переменная частота обновления",
+        "Full screen only": "Только полный экран",
+        "Always": "Всегда",
+        "Running now": "Работает",
+        "Fixed refresh rate": "Постоянная частота",
+        "Waiting for a full-screen app": "Ожидание полноэкранного приложения",
+        "Starts with the next frame": "Включится со следующего кадра",
+        "Applies at once, no password needed. HDR and 10-bit color stay as they are. NVControl must be running in the menu bar.": "Применяется сразу, без пароля. HDR и 10-битный цвет не меняются. NVControl должен быть запущен в строке меню.",
         // Sidebar, window and toolbar
         "Language": "Язык",
         "Detecting driver…": "Поиск драйвера…",
