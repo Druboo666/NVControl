@@ -21,6 +21,7 @@ struct DisplayView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
                 connectedDisplaysSection
+                VRRControl(l: l)
                 liveColorToneCard
 
                 ProGroupCard(title: l.t("HDR & Tần số quét (Boot-args · Cần khởi động lại)", "HDR & Refresh Rate (Boot-args · Reboot Required)"), icon: "sparkles.tv") {
