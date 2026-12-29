@@ -56,9 +56,11 @@ struct VRRControl: View {
     @State private var available = VRRDriver.isAvailable
     @State private var mode = VRRMode.saved
     @State private var running = VRRDriver.isRunning
+    @State private var waiting = VRRDriver.isWaitingForSteadyFrames
 
     private var status: String {
         if running { return l.t("Đang chạy", "Running now") }
+        if waiting { return l.t("Chờ khung hình đều", "Waiting for steady frames") }
         switch mode {
         case .off: return l.t("Tần số quét cố định", "Fixed refresh rate")
         case .fullScreen: return l.t("Chờ ứng dụng toàn màn hình", "Waiting for a full-screen app")
@@ -90,6 +92,7 @@ struct VRRControl: View {
             while !Task.isCancelled {
                 available = VRRDriver.isAvailable
                 running = VRRDriver.isRunning
+                waiting = VRRDriver.isWaitingForSteadyFrames
                 mode = VRRMode.saved
                 try? await Task.sleep(for: .seconds(1))
             }

@@ -94,4 +94,12 @@ public enum VRRDriver {
     }
     public static var policy: Int? { read("debug.nvrmfb_vrr") }
     public static var isRunning: Bool { read("debug.nvrmfb_vrr_active") == 1 }
+    /// Allowed, but held at the fixed rate: newer drivers run VRR only while frames come evenly, because an uneven
+    /// stream such as the desktop makes the panel flicker. Older drivers have no such switch and start at once.
+    public static var isWaitingForSteadyFrames: Bool {
+        waitsForSteadyFrames(policy: policy, steadyOnly: read("debug.nvrmfb_vrr_steady"), running: isRunning)
+    }
+    static func waitsForSteadyFrames(policy: Int?, steadyOnly: Int?, running: Bool) -> Bool {
+        policy == 2 && steadyOnly == 1 && !running
+    }
 }

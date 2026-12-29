@@ -34,4 +34,12 @@ final class VariableRefreshTests: XCTestCase {
         }
         XCTAssertNil(VRRMode(rawValue: "sometimes"))
     }
+
+    func testWaitingIsShownOnlyWhenTheDriverHoldsTheFixedRate() {
+        XCTAssertTrue(VRRDriver.waitsForSteadyFrames(policy: 2, steadyOnly: 1, running: false))
+        XCTAssertFalse(VRRDriver.waitsForSteadyFrames(policy: 2, steadyOnly: 1, running: true))
+        XCTAssertFalse(VRRDriver.waitsForSteadyFrames(policy: 0, steadyOnly: 1, running: false))
+        XCTAssertFalse(VRRDriver.waitsForSteadyFrames(policy: 2, steadyOnly: 0, running: false))
+        XCTAssertFalse(VRRDriver.waitsForSteadyFrames(policy: 2, steadyOnly: nil, running: false))
+    }
 }
